@@ -1,38 +1,40 @@
-# Android 正式签名
+# Android 签名与 APK 检查
 
-## 本地签名
+## 本地签名构建
 
-使用现有正式 Keystore。在本地创建 `android/key.properties`，以 UTF-8 保存并填入自己的配置。
+使用现有发布 Keystore。在本地创建 UTF-8 编码的 `android/key.properties`，填写自己的配置。
 
 ```properties
 storeFile=/private/path/to/release.jks
 storePassword=<Keystore 密码>
-keyAlias=<正式密钥别名>
-keyPassword=<正式密钥密码>
+keyAlias=<发布密钥别名>
+keyPassword=<发布密钥密码>
 ```
 
-`storeFile` 接受绝对路径和相对于 `android/` 的路径。Windows 路径可写成 `D:/private/release.jks`。按照 Java Properties 格式，值中的反斜杠写成 `\\`，前导空格写成 `\ `。Keystore 和 `android/key.properties` 应保存在本机并妥善备份，避免提交到仓库或复制到日志。
+`storeFile` 支持绝对路径和相对于 `android/` 的路径。Windows 可写为 `D:/private/release.jks`。Java Properties 的反斜杠写成 `\\`，前导空格写成 `\ `。Keystore 与配置保存在本机，备份也按私钥处理。
 
 ```sh
 flutter pub get --enforce-lockfile
-flutter build apk --release --split-per-abi --no-pub
+flutter build apk --release --split-per-abi --no-pub --dart-define=NEUQ_ONE_UPDATE_CHANNEL=beta
 ```
 
-输出目录为 `build/app/outputs/flutter-apk/`。Release 签名配置缺失或不完整时，Gradle 会终止构建。正式版包名为 `org.neuqone.neuq_one`。Debug 构建使用 Android 默认调试签名，包名为 `org.neuqone.neuq_one.debug`，可与正式版同时安装。此前以正式包名安装的旧调试包仍受 Android 的签名匹配规则约束。
+命令示例构建公测渠道。构建正式渠道时使用 `NEUQ_ONE_UPDATE_CHANNEL=stable`。两种渠道使用相同的发布包名 `org.neuqone.neuq_one` 和发布证书。Debug 构建使用调试签名和 `org.neuqone.neuq_one.debug`，可与发布包同时安装。发布签名缺失或配置不完整时，Gradle 会终止 release 构建。
 
-覆盖已安装的 GitHub 正式版时，使用同一 ABI 的正式包。Flutter 的分 ABI 包使用带 ABI 偏移的版本码，通用 APK 的版本码按 `pubspec.yaml` 中的构建号生成。
+APK 输出到 `build/app/outputs/flutter-apk/`。覆盖安装须匹配包名、签名和设备 ABI，并遵守 Android 的版本码规则。Flutter 分 ABI 包包含与 ABI 对应的版本码偏移，通用 APK 使用 `pubspec.yaml` 中的构建号。
 
-手动分发前，对每个 APK 运行 `apksigner verify --print-certs <APK路径>`，并核对证书 SHA-256 指纹与正式 Keystore 中的证书一致。[Android apksigner 文档](https://developer.android.com/tools/apksigner)
+## 验签与通知资源
 
-对每个 APK 运行 `python3 .github/actions/verify-android/verify_notifications.py <aapt2路径> <APK路径>`，检查缩减后的通知图标是否存在，并核对合并 Manifest 中的通知、重启、精确闹钟权限及接收器。Debug CI 和正式签名发布流程使用同一个检查脚本。系统通知送达、精确闹钟权限变更和重启恢复需在对应设备上验收。
+对每个 ABI 的 APK 执行 `apksigner verify --print-certs <APK路径>`，核对 APK 签名证书的 SHA-256 指纹与 Keystore 指定别名的证书一致。[Android apksigner 文档](https://developer.android.com/tools/apksigner)
+
+运行 `python3 .github/actions/verify-android/verify_notifications.py <aapt2路径> <APK路径>`，检查打包后的通知图标、合并 Manifest 中的通知和精确闹钟权限及相关接收器。Debug CI 和签名发布复用这一检查。通知投递、授权变更及重启恢复需在设备上验证。[检查脚本](../.github/actions/verify-android/verify_notifications.py)
 
 ## GitHub Actions Secrets
 
-| Secret | 内容 |
+| Secret | 用途 |
 | --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | 现有正式 Keystore 文件的 Base64 |
+| `ANDROID_KEYSTORE_BASE64` | 发布 Keystore 的 Base64 |
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore 密码 |
-| `ANDROID_KEY_ALIAS` | 正式密钥别名 |
-| `ANDROID_KEY_PASSWORD` | 正式密钥密码 |
+| `ANDROID_KEY_ALIAS` | Keystore 中的发布密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 发布密钥密码 |
 
-发布工作流仅在签名构建步骤读取这些 Secrets。它在 GitHub runner 上创建临时 Keystore 和 `android/key.properties`，对每个 ABI 的 APK 执行验签，并比较签名证书与 Keystore 指定别名的 SHA-256 指纹。步骤退出时删除临时签名文件。上传内容为已验签的 APK。[发布工作流](../.github/workflows/release.yml)
+发布工作流只在签名构建步骤读取这些 Secrets，在 runner 上创建临时 Keystore 和 `android/key.properties`，步骤退出时清理。它验证发布证书指纹后再归档安装包。[发布工作流](../.github/workflows/release.yml) · [分发与文件 SHA-256 校验](deployment.md#android-标签发布)
