@@ -1782,11 +1782,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('101'), findsNothing);
       expect(find.text('6077'), findsWidgets);
-      expect(find.text('6层'), findsNothing);
+      // 科技楼同样按编号首位数分组：6077 属于 6 层。
+      expect(find.text('6层'), findsWidgets);
       await tester.tap(find.text('人文楼'));
       await tester.pumpAndSettle();
       expect(find.text('210'), findsOneWidget);
-      expect(find.text('2层'), findsNothing);
+      // 人文楼同样按楼层分组：210 属于 2 层。
+      expect(find.text('2层'), findsOneWidget);
       await tester.tap(find.text('工学馆'));
       await tester.pumpAndSettle();
       final selector = find.byType(DropdownButton<DateTime>);
@@ -1953,6 +1955,289 @@ void main() {
     },
     classroomClock: () => expiryTime,
   );
+
+  _appTest(
+    'classroom advanced filter keeps multi-select floors and restores 不限',
+    (tester) async {
+      await _tab(tester, '服务');
+      await tester.tap(find.text('空教室'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('classroom-filter-clear')),
+        findsNothing,
+      );
+
+      await _openClassroomFilter(tester);
+      expect(find.text('高级筛选'), findsOneWidget);
+      expect(_filterTagColor(tester, 'floor-any'), isNot(Colors.transparent));
+      expect(_filterTagColor(tester, 'floor-6'), Colors.transparent);
+
+      await tester.tap(_filterKey('floor-6'));
+      await tester.pumpAndSettle();
+      expect(_filterTagColor(tester, 'floor-6'), campusBlue);
+      expect(_filterTagColor(tester, 'floor-any'), Colors.transparent);
+
+      await tester.tap(_filterKey('floor-1'));
+      await tester.pumpAndSettle();
+      expect(_filterTagColor(tester, 'floor-1'), campusBlue);
+      expect(_filterTagColor(tester, 'floor-6'), campusBlue);
+
+      // 取消一个具体楼层后仍保留其他楼层，不会回到「不限」。
+      await tester.tap(_filterKey('floor-6'));
+      await tester.pumpAndSettle();
+      expect(_filterTagColor(tester, 'floor-1'), campusBlue);
+      expect(_filterTagColor(tester, 'floor-any'), Colors.transparent);
+
+      // 取消最后一个具体楼层后自动恢复「不限」。
+      await tester.tap(_filterKey('floor-1'));
+      await tester.pumpAndSettle();
+      expect(_filterTagColor(tester, 'floor-any'), isNot(Colors.transparent));
+
+      // 点击「不限」清除全部楼层。
+      await tester.tap(_filterKey('floor-6'));
+      await tester.pumpAndSettle();
+      await tester.tap(_filterKey('floor-any'));
+      await tester.pumpAndSettle();
+      expect(_filterTagColor(tester, 'floor-6'), Colors.transparent);
+
+      await tester.tap(_filterKey('apply'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('classroom-filter-clear')),
+        findsNothing,
+      );
+      expect(find.text('筛选'), findsOneWidget);
+    },
+    classroomResponse: _classroomFilterResponse,
+  );
+
+  _appTest(
+    'classroom advanced filter combines periods and shows conditions with the match count',
+    (tester) async {
+      await _tab(tester, '服务');
+      await tester.tap(find.text('空教室'));
+      await tester.pumpAndSettle();
+      await _openClassroomFilter(tester);
+      await _chooseClassroomPeriod(tester, 1, '空闲');
+      await _chooseClassroomPeriod(tester, 3, '非空闲');
+      // 空闲与非空闲使用品牌蓝，默认的「不限」保持中性色。
+      expect(_periodText(tester, 1, '空闲').style?.color, Colors.white);
+      expect(_periodText(tester, 1, '不限').style?.color, isNot(Colors.white));
+      await tester.tap(_filterKey('apply'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1–2 节空闲'), findsOneWidget);
+      expect(find.text('3–4 节非空闲'), findsOneWidget);
+      expect(find.text('匹配 3 间教室'), findsOneWidget);
+      expect(find.text('非空闲按已有记录的教室判断，结果可能不完整'), findsOneWidget);
+      expect(find.text('筛选 2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('表格视图'));
+      await tester.pumpAndSettle();
+      expect(find.text('101'), findsNothing);
+      expect(find.text('102'), findsWidgets);
+      expect(find.text('601'), findsWidgets);
+      expect(find.text('602'), findsWidgets);
+      // 未参与筛选的节次列照常展示。
+      expect(find.text('11–12'), findsOneWidget);
+      expect(find.byIcon(Icons.check), findsNothing);
+    },
+    classroomResponse: _classroomFilterResponse,
+  );
+
+  _appTest(
+    'classroom filter edits are discarded when the sheet is closed without applying',
+    (tester) async {
+      await _tab(tester, '服务');
+      await tester.tap(find.text('空教室'));
+      await tester.pumpAndSettle();
+      await _openClassroomFilter(tester);
+      await tester.tap(_filterKey('floor-6'));
+      await tester.pumpAndSettle();
+      await tester.tap(_filterKey('apply'));
+      await tester.pumpAndSettle();
+      expect(find.text('匹配 2 间教室'), findsOneWidget);
+
+      await _openClassroomFilter(tester);
+      await tester.tap(_filterKey('floor-1'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(8, 8));
+      await tester.pumpAndSettle();
+      expect(find.text('高级筛选'), findsNothing);
+      expect(_filterChip('floor-6'), findsOneWidget);
+      expect(_filterChip('floor-1'), findsNothing);
+      expect(find.text('匹配 2 间教室'), findsOneWidget);
+    },
+    classroomResponse: _classroomFilterResponse,
+  );
+
+  _appTest('classroom filter reset clears floors and periods', (tester) async {
+    await _tab(tester, '服务');
+    await tester.tap(find.text('空教室'));
+    await tester.pumpAndSettle();
+    await _openClassroomFilter(tester);
+    await tester.tap(_filterKey('floor-6'));
+    await tester.pumpAndSettle();
+    await _chooseClassroomPeriod(tester, 1, '空闲');
+    await tester.tap(_filterKey('apply'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('classroom-filter-clear')),
+      findsOneWidget,
+    );
+
+    await _openClassroomFilter(tester);
+    await tester.tap(_filterKey('reset'));
+    await tester.pumpAndSettle();
+    expect(_filterTagColor(tester, 'floor-any'), isNot(Colors.transparent));
+    expect(_periodText(tester, 1, '不限').style?.color, isNot(Colors.white));
+    await tester.tap(_filterKey('apply'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('classroom-filter-clear')), findsNothing);
+    expect(find.text('筛选'), findsOneWidget);
+    expect(_filterChip('floor-6'), findsNothing);
+  }, classroomResponse: _classroomFilterResponse);
+
+  _appTest(
+    'classroom filter reports periods without fresh data and keeps other conditions',
+    (tester) async {
+      await _tab(tester, '服务');
+      await tester.tap(find.text('空教室'));
+      await tester.pumpAndSettle();
+      await _openClassroomFilter(tester);
+      await _chooseClassroomPeriod(tester, 3, '空闲');
+      await _chooseClassroomPeriod(tester, 9, '空闲');
+      await tester.tap(_filterKey('apply'));
+      await tester.pumpAndSettle();
+      // 3–4 只有过期数据：不作为空闲或非空闲，明确提示未参与筛选。
+      expect(find.text('3–4 节缺少有效数据，未参与筛选'), findsOneWidget);
+      expect(find.text('9–10 节缺少有效数据，未参与筛选'), findsNothing);
+      expect(find.text('匹配 1 间教室'), findsOneWidget);
+      expect(find.text('102'), findsWidgets);
+      expect(find.text('601'), findsNothing);
+      expect(find.textContaining('结果可能不完整'), findsNothing);
+    },
+    classroomResponse: () => _classroomFilterResponse(stale34: true),
+  );
+
+  _appTest('classroom filter shows an empty state with an adjustment entry', (
+    tester,
+  ) async {
+    await _tab(tester, '服务');
+    await tester.tap(find.text('空教室'));
+    await tester.pumpAndSettle();
+    await _openClassroomFilter(tester);
+    await tester.tap(_filterKey('floor-6'));
+    await tester.pumpAndSettle();
+    await _chooseClassroomPeriod(tester, 9, '空闲');
+    await tester.tap(_filterKey('apply'));
+    await tester.pumpAndSettle();
+    expect(find.text('匹配 0 间教室'), findsOneWidget);
+    expect(find.text('没有符合条件的教室'), findsOneWidget);
+
+    await tester.tap(find.text('调整筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('高级筛选'), findsOneWidget);
+    // 重新打开时保留上次应用的条件。
+    expect(_filterTagColor(tester, 'floor-6'), campusBlue);
+    expect(_periodText(tester, 9, '空闲').style?.color, Colors.white);
+  }, classroomResponse: _classroomFilterResponse);
+
+  _appTest(
+    'classroom filtered table keeps every period column and real cell states',
+    (tester) async {
+      await _tab(tester, '服务');
+      await tester.tap(find.text('空教室'));
+      await tester.pumpAndSettle();
+      await _openClassroomFilter(tester);
+      await tester.tap(_filterKey('floor-6'));
+      await tester.pumpAndSettle();
+      await tester.tap(_filterKey('apply'));
+      await tester.pumpAndSettle();
+      expect(find.text('匹配 2 间教室'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('表格视图'));
+      await tester.pumpAndSettle();
+      expect(find.text('教室空闲表'), findsOneWidget);
+      expect(find.text('1–2'), findsOneWidget);
+      expect(find.text('11–12'), findsOneWidget);
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pump();
+        // 只筛了楼层，表格仍展示这些教室全天各节次的真实状态。
+        expect(find.bySemanticsLabel('601，第 1 节开始，空闲'), findsOneWidget);
+        expect(find.bySemanticsLabel('601，第 3 节开始，非空闲'), findsOneWidget);
+        expect(find.bySemanticsLabel('601，第 5 节开始，空闲'), findsOneWidget);
+        expect(find.bySemanticsLabel('601，第 9 节开始，非空闲'), findsOneWidget);
+      } finally {
+        semantics.dispose();
+      }
+
+      await tester.tap(find.byTooltip('时间轴视图'));
+      await tester.pumpAndSettle();
+      expect(find.text('分时段查询'), findsOneWidget);
+      expect(find.text('匹配 2 间教室'), findsOneWidget);
+      expect(find.text('101'), findsNothing);
+    },
+    classroomResponse: _classroomFilterResponse,
+  );
+
+  _appTest(
+    'classroom filter drops floor conditions when the building changes',
+    (tester) async {
+      await _tab(tester, '服务');
+      await tester.tap(find.text('空教室'));
+      await tester.pumpAndSettle();
+      await _openClassroomFilter(tester);
+      await tester.tap(_filterKey('floor-1'));
+      await tester.pumpAndSettle();
+      await _chooseClassroomPeriod(tester, 1, '空闲');
+      await tester.tap(_filterKey('apply'));
+      await tester.pumpAndSettle();
+      expect(_filterChip('floor-1'), findsOneWidget);
+      expect(find.text('匹配 2 间教室'), findsOneWidget);
+
+      await tester.tap(find.text('科技楼'));
+      await tester.pumpAndSettle();
+      // 科技楼只有 6 层，不适用的 1 层条件被清除，节次条件保留。
+      expect(_filterChip('floor-1'), findsNothing);
+      expect(find.text('1–2 节空闲'), findsOneWidget);
+      expect(find.text('筛选 1'), findsOneWidget);
+      expect(find.text('6077'), findsWidgets);
+      // 科技楼同样按楼层分组：6077 属于 6 层。
+      expect(find.text('6层'), findsWidgets);
+
+      await _openClassroomFilter(tester);
+      expect(find.text('楼层'), findsOneWidget);
+      expect(_filterKey('floor-6'), findsOneWidget);
+      expect(_filterTagColor(tester, 'floor-6'), Colors.transparent);
+      expect(find.text('节次'), findsOneWidget);
+    },
+    classroomResponse: _classroomFilterResponse,
+  );
+
+  _appTest('classroom filter recomputes after switching the date', (
+    tester,
+  ) async {
+    await _tab(tester, '服务');
+    await tester.tap(find.text('空教室'));
+    await tester.pumpAndSettle();
+    await _openClassroomFilter(tester);
+    await _chooseClassroomPeriod(tester, 1, '空闲');
+    await tester.tap(_filterKey('apply'));
+    await tester.pumpAndSettle();
+    expect(find.text('匹配 4 间教室'), findsOneWidget);
+
+    await tester.tap(find.byType(DropdownButton<DateTime>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12月1日 · 周二').last);
+    await tester.pumpAndSettle();
+    // 12月1日工学馆只有 301 有记录，条件不变但结果按新日期重算。
+    expect(find.text('匹配 1 间教室'), findsOneWidget);
+    expect(find.text('1–2 节空闲'), findsOneWidget);
+    expect(find.text('301'), findsWidgets);
+    expect(find.text('601'), findsNothing);
+  }, classroomResponse: _classroomFilterResponse);
 
   final cardRepository = _TestCampusCardRepository();
 
@@ -2501,6 +2786,62 @@ Future<void> _tab(WidgetTester tester, String title) async {
     find.descendant(of: find.byType(NavigationBar), matching: find.text(title)),
   );
   await tester.pumpAndSettle();
+}
+
+Finder _filterKey(String name) =>
+    find.byKey(ValueKey('classroom-filter-$name'));
+
+Finder _filterChip(String name) =>
+    find.byKey(ValueKey('classroom-filter-chip-$name'));
+
+Future<void> _openClassroomFilter(WidgetTester tester) async {
+  await tester.tap(_filterKey('button'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _chooseClassroomPeriod(
+  WidgetTester tester,
+  int period,
+  String label,
+) async {
+  await tester.tap(
+    find.descendant(
+      of: _filterKey('period-$period'),
+      matching: find.text(label),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Color? _filterTagColor(WidgetTester tester, String name) => tester
+    .widget<Material>(
+      find
+          .descendant(of: _filterKey(name), matching: find.byType(Material))
+          .first,
+    )
+    .color;
+
+Text _periodText(WidgetTester tester, int period, String label) =>
+    tester.widget<Text>(
+      find.descendant(
+        of: _filterKey('period-$period'),
+        matching: find.text(label),
+      ),
+    );
+
+http.Response _classroomFilterResponse({bool stale34 = false}) {
+  final week = classroomWeekFixture();
+  final periods = fixturePeriods(week);
+  periods['1-2'] = classroomSlotFixture(['101', '102', '601', '602']);
+  periods['3-4'] = classroomSlotFixture([
+    '101',
+  ], status: stale34 ? 'stale' : 'success');
+  periods['5-6'] = classroomSlotFixture(['102', '601']);
+  periods['7-8'] = classroomSlotFixture(['601']);
+  periods['9-10'] = classroomSlotFixture(['102']);
+  periods['11-12'] = classroomSlotFixture(['602']);
+  if (stale34) fixtureDay(week)['complete'] = false;
+  return http.Response.bytes(utf8.encode(jsonEncode(week)), 200);
 }
 
 Future<void> _selectTimetableWeek(WidgetTester tester, int week) async {

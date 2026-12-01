@@ -158,10 +158,12 @@ class ClassroomSchedule {
   }
 }
 
-int? engineeringRoomFloor(String name) => int.tryParse(
-  _engineeringRoomNumber.firstMatch(name.trim())?.group(1) ?? '',
+/// 从教室编号识别楼层：编号首位数即楼层，其余两位以上为房间号。
+///
+/// 三个楼栋的编号规则一致，例如工学馆 `101` 为 1 层、人文楼 `210` 为 2 层、
+/// 科技楼 `1062` 为 1 层、`6001-A自习室A` 为 6 层。位数不足或无法识别时返回 null。
+int? classroomRoomFloor(String name) => int.tryParse(
+  _roomFloor.firstMatch(name.trim().toUpperCase())?.group(1) ?? '',
 );
 
-final _engineeringRoomNumber = RegExp(
-  r'^(?:工学馆\s*)?(?:[Gg]\s*)?([1-9])\d{2}(?!\d)',
-);
+final _roomFloor = RegExp(r'^[A-Z]?([1-9])\d{2,3}(?!\d)');

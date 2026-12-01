@@ -9,9 +9,12 @@ import '../../../core/time/neuq_periods.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../../../core/widgets/campus_segmented_picker.dart';
 import '../../../core/widgets/screen.dart';
+import '../data/classroom_filter_state.dart';
 import '../data/classroom_view_preferences.dart';
 import '../data/public_classrooms.dart';
+import '../domain/classroom_filters.dart';
 import '../domain/classrooms.dart';
+import 'classroom_filter_sheet.dart';
 
 class ClassroomsPage extends ConsumerStatefulWidget {
   const ClassroomsPage({super.key});
@@ -126,6 +129,19 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
     final updated = building.updatedAt;
     _watchClock(now, slots);
 
+    final filter = ref.watch(classroomFilterProvider);
+    final filterController = ref.read(classroomFilterProvider.notifier);
+    final knownRooms = <String>{
+      for (final slot in slots?.values ?? const <ClassroomSlot>[])
+        ...?slot.rooms,
+    };
+    final floors = classroomFloorOptions(knownRooms);
+    final applied = filter.retainFloors(floors);
+    final schedule = slots == null ? null : classroomScheduleAt(slots, now);
+    final result = schedule == null || !applied.isActive
+        ? null
+        : filterClassrooms(schedule, applied, knownRooms: knownRooms);
+
     final colors = Theme.of(context).colorScheme;
     final caption = Theme.of(context).textTheme.bodySmall!
         .copyWith(fontSize: 11, color: colors.onSurfaceVariant);
@@ -202,7 +218,17 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
               values: CampusBuilding.values,
               selected: view.building,
               labelOf: (building) => building.label,
-              onChanged: selection.selectBuilding,
+              onChanged: (next) {
+                selection.selectBuilding(next);
+                filterController.retainFloors(
+                  classroomFloorOptions({
+                    for (final slot
+                        in day?.buildings[next]?.values ??
+                            const <ClassroomSlot>[])
+                      ...?slot.rooms,
+                  }),
+                );
+              },
             ),
             const SizedBox(height: 8),
             if (updated != null)
@@ -221,13 +247,17 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
                 style: caption,
               ),
             const SizedBox(height: 10),
-            if (slots != null)
+            if (slots != null && schedule != null)
               ..._schedule(
-                slots,
-                now,
-                view,
-                building.status,
-                selection.selectTable,
+                slots: slots,
+                schedule: schedule,
+                now: now,
+                view: view,
+                status: building.status,
+                selectTable: selection.selectTable,
+                filter: applied,
+                floors: floors,
+                result: result,
               )
             else if (state.isLoading)
               DataPanel<void>(
@@ -256,39 +286,92 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
     );
   }
 
-  List<Widget> _schedule(
-    Map<int, ClassroomSlot> slots,
-    DateTime now,
-    ClassroomView view,
-    ClassroomBuildingStatus status,
-    ValueChanged<bool> selectTable,
-  ) {
-    final schedule = classroomScheduleAt(slots, now);
-    final groupByFloor = view.building == CampusBuilding.engineering;
+  Future<void> _openFilter({
+    required List<int> floors,
+    required ClassroomFilter current,
+  }) async {
+    final applied = await showClassroomFilterSheet(
+      context,
+      floors: floors,
+      initial: current,
+    );
+    if (applied == null || !mounted) return;
+    ref.read(classroomFilterProvider.notifier).apply(applied);
+  }
+
+  List<Widget> _schedule({
+    required Map<int, ClassroomSlot> slots,
+    required ClassroomSchedule schedule,
+    required DateTime now,
+    required ClassroomView view,
+    required ClassroomBuildingStatus status,
+    required ValueChanged<bool> selectTable,
+    required ClassroomFilter filter,
+    required List<int> floors,
+    required ClassroomFilterResult? result,
+  }) {
+    final groupByFloor = floors.isNotEmpty;
+    final matched = result?.rooms.toSet();
+    final controller = ref.read(classroomFilterProvider.notifier);
+    void openFilter() => _openFilter(floors: floors, current: filter);
     return [
       Row(
         children: [
           Expanded(child: CampusSectionHeading(view.table ? '教室空闲表' : '分时段查询')),
           _ScheduleViewToggle(showTable: view.table, onChanged: selectTable),
+          const SizedBox(width: 8),
+          _FilterButton(
+            active: filter.isActive,
+            count: filter.conditionCount,
+            onPressed: openFilter,
+          ),
         ],
       ),
+      if (filter.isActive && result != null) ...[
+        const SizedBox(height: 8),
+        _FilterSummary(
+          filter: filter,
+          result: result,
+          onRemoveFloor: controller.removeFloor,
+          onRemovePeriod: controller.removePeriod,
+          onClear: controller.clear,
+        ),
+      ],
       const SizedBox(height: 11),
       if (status == ClassroomBuildingStatus.historical)
         const Padding(
           padding: EdgeInsets.only(bottom: 10),
           child: Text('此楼栋所选日期的已有记录均已过期，暂无法确认空闲时段。'),
         ),
-      if (view.table)
+      if (result != null && result.isEmpty)
+        StatePanel(
+          '没有符合条件的教室',
+          '当前筛选没有匹配的教室，可以调整条件或清除筛选。',
+          icon: Icons.filter_alt_off_outlined,
+          action: OutlinedButton(
+            onPressed: openFilter,
+            child: const Text('调整筛选'),
+          ),
+        )
+      else if (view.table)
         _ClassroomTable(
           schedule: schedule,
           slots: slots,
           groupByFloor: groupByFloor,
+          matchedRooms: result?.rooms,
         )
       else ...[
         const _RoomLegend(),
         const SizedBox(height: 14),
         for (final start in schedule.groupStarts)
-          _periodGroup(schedule, slots[start], start, now, groupByFloor),
+          _periodGroup(
+            schedule,
+            slots[start],
+            start,
+            now,
+            groupByFloor,
+            matched: matched,
+          ),
       ],
     ];
   }
@@ -298,23 +381,32 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
     ClassroomSlot? slot,
     int start,
     DateTime now,
-    bool groupByFloor,
-  ) {
+    bool groupByFloor, {
+    Set<String>? matched,
+  }) {
     final end = start + schedule.periodsPerGroup - 1;
     final status = slot?.statusAt(now) ?? ClassroomSlotStatus.unavailable;
     final historical = status == ClassroomSlotStatus.stale;
     final collected = slot?.collectedAt;
-    final rooms = historical
+    final free = historical
         ? [
             for (final name in slot?.rooms ?? const <String>{})
               (name: name, availability: ClassroomAvailability.partial),
           ]
         : schedule.forPeriod(start) ?? const <FreeClassroom>[];
-    final empty = switch (status) {
-      ClassroomSlotStatus.success => '这一时段暂无空教室',
-      ClassroomSlotStatus.stale => '上次采集时未发现空教室',
-      ClassroomSlotStatus.unavailable => '当前时段暂无可用数据',
-    };
+    final rooms = matched == null
+        ? free
+        : [
+            for (final room in free)
+              if (matched.contains(room.name)) room,
+          ];
+    final empty = matched != null
+        ? '该时段没有匹配的空闲教室'
+        : switch (status) {
+            ClassroomSlotStatus.success => '这一时段暂无空教室',
+            ClassroomSlotStatus.stale => '上次采集时未发现空教室',
+            ClassroomSlotStatus.unavailable => '当前时段暂无可用数据',
+          };
     final timestamp = collected == null
         ? null
         : '采集于 ${_collectionTime(collected)}';
@@ -474,7 +566,7 @@ class _PeriodCard extends StatelessWidget {
     final muted = TextStyle(fontSize: 11, color: colors.onSurfaceVariant);
     final byFloor = <int?, List<FreeClassroom>>{};
     for (final room in rooms) {
-      final floor = groupByFloor ? engineeringRoomFloor(room.name) : null;
+      final floor = groupByFloor ? classroomRoomFloor(room.name) : null;
       (byFloor[floor] ??= []).add(room);
     }
     final floors = byFloor.keys.toList()
@@ -633,11 +725,15 @@ class _ClassroomTable extends StatelessWidget {
     required this.schedule,
     required this.slots,
     required this.groupByFloor,
+    this.matchedRooms,
   });
 
   final ClassroomSchedule schedule;
   final Map<int, ClassroomSlot> slots;
   final bool groupByFloor;
+
+  /// 筛选结果。为 null 时展示当天所有有记录的教室。
+  final List<String>? matchedRooms;
 
   @override
   Widget build(BuildContext context) {
@@ -657,12 +753,14 @@ class _ClassroomTable extends StatelessWidget {
     );
     final periods = schedule.groupStarts.toList();
     int floor(String room) =>
-        groupByFloor ? engineeringRoomFloor(room) ?? 100 : 0;
-    final rooms = {for (final slot in slots.values) ...?slot.rooms}.toList()
-      ..sort((a, b) {
-        final order = floor(a).compareTo(floor(b));
-        return order == 0 ? a.compareTo(b) : order;
-      });
+        groupByFloor ? classroomRoomFloor(room) ?? 100 : 0;
+    final rooms =
+        matchedRooms ??
+        ({for (final slot in slots.values) ...?slot.rooms}.toList()
+          ..sort((a, b) {
+            final order = floor(a).compareTo(floor(b));
+            return order == 0 ? a.compareTo(b) : order;
+          }));
     const columns = {0: FixedColumnWidth(64)};
 
     return Column(
@@ -872,4 +970,187 @@ class _MatrixLegendItem extends StatelessWidget {
       Text(label),
     ],
   );
+}
+
+class _FilterButton extends StatelessWidget {
+  const _FilterButton({
+    required this.active,
+    required this.count,
+    required this.onPressed,
+  });
+
+  final bool active;
+  final int count;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final foreground = active ? colors.primary : colors.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      selected: active,
+      label: active ? '筛选已启用，共 $count 个条件' : '筛选',
+      excludeSemantics: true,
+      child: Material(
+        key: const ValueKey('classroom-filter-button'),
+        color: active ? colors.primaryContainer : colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.tune_rounded, size: 17, color: foreground),
+                  const SizedBox(width: 5),
+                  Text(
+                    active ? '筛选 $count' : '筛选',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: foreground,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterSummary extends StatelessWidget {
+  const _FilterSummary({
+    required this.filter,
+    required this.result,
+    required this.onRemoveFloor,
+    required this.onRemovePeriod,
+    required this.onClear,
+  });
+
+  final ClassroomFilter filter;
+  final ClassroomFilterResult result;
+  final ValueChanged<int> onRemoveFloor;
+  final ValueChanged<int> onRemovePeriod;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final caption = TextStyle(
+      fontSize: 11,
+      height: 1.5,
+      color: colors.onSurfaceVariant,
+    );
+    final unknown = result.unknownPeriods.map(classroomPeriodLabel).join('、');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final floor in filter.floorList)
+              _ConditionChip(
+                key: ValueKey('classroom-filter-chip-floor-$floor'),
+                label: '$floor层',
+                onRemove: () => onRemoveFloor(floor),
+              ),
+            for (final period in filter.periodList)
+              _ConditionChip(
+                key: ValueKey('classroom-filter-chip-period-$period'),
+                label:
+                    '${classroomPeriodLabel(period)}${filter.filterOf(period).label}',
+                onRemove: () => onRemovePeriod(period),
+              ),
+            TextButton(
+              key: const ValueKey('classroom-filter-clear'),
+              onPressed: onClear,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                foregroundColor: colors.onSurfaceVariant,
+              ),
+              child: const Text(
+                '清除全部',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        Text(
+          '匹配 ${result.count} 间教室',
+          style: caption.copyWith(
+            color: colors.onSurface,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (unknown.isNotEmpty) Text('$unknown缺少有效数据，未参与筛选', style: caption),
+        if (result.relyOnKnownRooms)
+          Text('非空闲按已有记录的教室判断，结果可能不完整', style: caption),
+      ],
+    );
+  }
+}
+
+class _ConditionChip extends StatelessWidget {
+  const _ConditionChip({
+    super.key,
+    required this.label,
+    required this.onRemove,
+  });
+
+  final String label;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: '$label，点击移除',
+      excludeSemantics: true,
+      child: Material(
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(7),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onRemove,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(9, 4, 7, 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Icon(
+                  Icons.close_rounded,
+                  size: 13,
+                  color: colors.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

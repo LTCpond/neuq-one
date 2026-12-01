@@ -157,10 +157,17 @@ void main() {
     expect(expired.forPeriod(1), isNull);
   });
 
-  test('preserves engineering floor grouping for the public room names', () {
-    expect(engineeringRoomFloor('G410'), 4);
-    expect(engineeringRoomFloor('803'), 8);
-    expect(engineeringRoomFloor('1201'), isNull);
+  test('derives floors from room numbers with one rule for every building', () {
+    // 工学馆、人文楼为三位数，科技楼为四位数，首位数都是楼层。
+    expect(classroomRoomFloor('101'), 1);
+    expect(classroomRoomFloor('G410'), 4);
+    expect(classroomRoomFloor('210'), 2);
+    expect(classroomRoomFloor('1201'), 1);
+    expect(classroomRoomFloor('1062'), 1);
+    expect(classroomRoomFloor('6001-A自习室A'), 6);
+    // 位数不足或超出已知格式时无法识别楼层。
+    expect(classroomRoomFloor('12'), isNull);
+    expect(classroomRoomFloor('12017'), isNull);
   });
 
   test(
