@@ -22,6 +22,7 @@ import 'package:neuq_one/core/storage/settings.dart';
 import 'package:neuq_one/core/theme/app_theme.dart';
 import 'package:neuq_one/features/profile/data/app_updates.dart';
 import 'package:neuq_one/features/profile/data/course_reminders.dart';
+import 'package:neuq_one/features/profile/presentation/about_app_sheet.dart';
 import 'package:neuq_one/features/profile/presentation/profile_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -292,7 +293,7 @@ void main() {
       await tester.tap(about);
       await tester.pumpAndSettle();
       expect(find.text('关于 NEUQ One · DEV'), findsOneWidget);
-      await tester.tap(find.text('关闭'));
+      await tester.tap(find.byIcon(Icons.close));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('检查更新'));
@@ -877,7 +878,7 @@ void main() {
       final update = find.text('检查更新');
       final tile = find.ancestor(of: update, matching: find.byType(ListTile));
       final about = find.text('关于 NEUQ One');
-      final entries = [find.text('隐私说明'), update, about, find.text('GitHub')];
+      final entries = [find.text('隐私政策'), update, about, find.text('GitHub')];
       await tester.ensureVisible(entries.last);
       await tester.pumpAndSettle();
       for (var i = 1; i < entries.length; i++) {
@@ -893,31 +894,39 @@ void main() {
 
       await tester.tap(about);
       await tester.pumpAndSettle();
-      final dialog = find.byType(AlertDialog);
+      final aboutSheet = find.byType(AboutAppSheet);
+      expect(aboutSheet, findsOneWidget);
       expect(
         find.descendant(
-          of: dialog,
+          of: aboutSheet,
           matching: find.textContaining('NEUQ One 是面向东北大学秦皇岛分校学生的'),
         ),
         findsOneWidget,
       );
-      final close = find.descendant(of: dialog, matching: find.text('关闭'));
-      expect(close, findsOneWidget);
       expect(
-        find.descendant(of: dialog, matching: find.byType(TextButton)),
-        findsNWidgets(3),
+        find.descendant(of: aboutSheet, matching: find.text('官方网站')),
+        findsOneWidget,
       );
+      expect(
+        find.descendant(of: aboutSheet, matching: find.text('GitHub 开源仓库')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: aboutSheet, matching: find.text('MIT License')),
+        findsOneWidget,
+      );
+      final close = find.byIcon(Icons.close);
+      expect(close, findsOneWidget);
+      await tester.ensureVisible(find.text('问题反馈'));
       await tester.tap(find.text('问题反馈'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('参与贡献'));
       await tester.pumpAndSettle();
       expect(launches.map((call) => (call.arguments as Map)['url']), [
         'https://github.com/LTCpond/neuq-one/issues',
-        'https://github.com/LTCpond/neuq-one/pulls',
       ]);
       launches.clear();
-      await tester.tap(close);
+      Navigator.of(tester.element(aboutSheet)).pop();
       await tester.pumpAndSettle();
+      expect(aboutSheet, findsNothing);
       expect(requests, 0);
 
       await tester.tap(update);
@@ -933,6 +942,7 @@ void main() {
 
       pending.complete(_manifest(_release(latest)));
       await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
       expect(progress, findsNothing);
       expect(find.text('发现新版本'), findsOneWidget);
       expect(
@@ -1162,9 +1172,16 @@ class _UpdatePreferences implements SharedPreferencesAsync {
   @override
   Future<int?> getInt(String key) async => values[key] as int?;
   @override
+  Future<bool?> getBool(String key) async => values[key] as bool?;
+  @override
   Future<String?> getString(String key) async => values[key] as String?;
   @override
   Future<void> setInt(String key, int value) async {
+    values[key] = value;
+  }
+
+  @override
+  Future<void> setBool(String key, bool value) async {
     values[key] = value;
   }
 

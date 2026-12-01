@@ -183,7 +183,8 @@ class _TestSchoolSource implements SchoolDataSource {
   }
 
   @override
-  Future<Timetable> fetchTimetable() async => const Timetable([], []);
+  Future<SchoolTermTimetable> fetchTimetable({String? semesterId}) async =>
+      throw UnimplementedError();
 
   @override
   Future<PlanCompletion> fetchPlanCompletion() => planReply.future;

@@ -159,6 +159,22 @@ abstract interface class TimetableRepository {
   Future<void> deleteCourse(String id);
 }
 
+/// One verified school timetable read: the complete school term catalog plus
+/// the courses of the term that was actually read.
+class SchoolTermTimetable {
+  const SchoolTermTimetable({
+    required this.semesters,
+    required this.semester,
+    required this.courses,
+  });
+
+  final List<Semester> semesters;
+  final Semester semester;
+  final List<Course> courses;
+}
+
 abstract interface class SchoolTimetableDataSource {
-  Future<Timetable> fetchTimetable();
+  /// Reads the school term catalog and the courses of [semesterId]. Without a
+  /// semester, the current teaching term is read.
+  Future<SchoolTermTimetable> fetchTimetable({String? semesterId});
 }

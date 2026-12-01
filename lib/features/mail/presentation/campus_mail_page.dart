@@ -20,16 +20,12 @@ class CampusMailPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final repository = ref.watch(campusMailProvider);
     return repository == null
-        ? CampusScreen(
+        ? const CampusScreen(
             title: '校园邮箱',
             body: StatePanel(
-              '东北大学学生邮箱',
-              '可在浏览器登录邮箱并收发邮件。',
+              '需要统一身份认证',
+              '登录学校统一身份认证账号后，可连接东北大学学生邮箱并收发邮件。',
               icon: Icons.mail_outline,
-              action: OutlinedButton(
-                onPressed: () => openOfficialPage(context, campusMailWebsite),
-                child: const Text('打开学校邮箱'),
-              ),
             ),
           )
         : _Mailbox(key: ObjectKey(repository), repository: repository);

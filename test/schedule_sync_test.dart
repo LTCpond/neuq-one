@@ -356,8 +356,20 @@ class _Source implements SchoolDataSource {
   final Timetable? data;
 
   @override
-  Future<Timetable> fetchTimetable() async =>
-      data ?? (throw const FormatException());
+  Future<SchoolTermTimetable> fetchTimetable({String? semesterId}) async {
+    final data = this.data ?? (throw const FormatException());
+    final term = semesterId == null
+        ? data.semesters.first
+        : data.semesters.firstWhere((term) => term.id == semesterId);
+    return SchoolTermTimetable(
+      semesters: data.semesters,
+      semester: term,
+      courses: [
+        for (final course in data.courses)
+          if (course.semesterId == term.id) course,
+      ],
+    );
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

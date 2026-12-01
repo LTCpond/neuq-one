@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/auth/school_auth.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../data/campus_card_balance.dart';
@@ -18,6 +19,11 @@ class ServicesPage extends ConsumerWidget {
       ref.watch(campusCardRefreshProvider);
     }
     final balance = ref.watch(campusCardBalanceProvider).value;
+    final signedIn = ref.watch(
+      schoolSessionProvider.select(
+        (session) => session.asData?.value?.subject != null,
+      ),
+    );
     final colors = Theme.of(context).colorScheme;
     final dark = colors.brightness == Brightness.dark;
     final cardInk = dark ? const Color(0xFFD5E2FF) : const Color(0xFF294593);
@@ -100,9 +106,11 @@ class ServicesPage extends ConsumerWidget {
                       bottom: 5,
                     ),
                     value: balance == null
-                        ? '—'
+                        ? (signedIn ? '—' : '需登录')
                         : campusCardMoney(balance.cents),
-                    subtitle: balance == null ? '余额待同步' : '余额',
+                    subtitle: balance == null
+                        ? (signedIn ? '余额待同步' : '登录后查看')
+                        : '余额',
                     secondary: dark
                         ? const Color(0xFFAFC5F5)
                         : const Color(0xFF526DA3),

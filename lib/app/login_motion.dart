@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-const loginEntranceDuration = Duration(milliseconds: 820);
+const loginEntranceDuration = Duration(milliseconds: 600);
 
 bool loginMotionDisabled(BuildContext context) =>
     MediaQuery.disableAnimationsOf(context) ||
@@ -35,7 +35,7 @@ class LoginReveal extends StatelessWidget {
       animation: progress,
       child: child,
       builder: (context, child) => Transform.translate(
-        offset: Offset(0, 12 * (1 - progress.value)),
+        offset: Offset(0, 8 * (1 - progress.value)),
         child: child,
       ),
     ),

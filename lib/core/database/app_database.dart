@@ -109,11 +109,19 @@ class AppDatabase extends _$AppDatabase {
   );
 }
 
+/// Opens the account-scoped database for the verified school subject.
+///
+/// Guest mode deliberately has no SchoolSession: account-only pages are gated
+/// before they read this provider, so a missing subject must never fall back to
+/// another account's database. Keeping the guard makes an accidental read fail
+/// loudly instead of exposing cached private data.
 final databaseProvider = Provider<AppDatabase>((ref) {
   final subject = ref.watch(
     schoolSessionProvider.select((value) => value.asData?.value?.subject),
   );
-  if (subject == null || subject.trim().isEmpty) throw StateError('缺少学校会话');
+  if (subject == null || subject.trim().isEmpty) {
+    throw StateError('缺少学校会话，无法打开账号数据库');
+  }
   final account = const Uuid().v5(Namespace.url.value, 'neuq-one:$subject');
   final database = AppDatabase(null, 'neuq_one_$account');
   ref.onDispose(database.close);

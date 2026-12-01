@@ -45,7 +45,9 @@ class NeuqSchoolDataSource implements SchoolDataSource {
   }
 
   @override
-  Future<Timetable> fetchTimetable() => _client.read(_subject, (session) async {
+  Future<SchoolTermTimetable> fetchTimetable({
+    String? semesterId,
+  }) => _client.read(_subject, (session) async {
     final (entry, terms) = await _calendar(session);
     final today = calendarDate(campusNow());
     final ordered = terms.entries.toList()
@@ -55,19 +57,30 @@ class NeuqSchoolDataSource implements SchoolDataSource {
             .where((term) => term.value.weekFor(today) != null)
             .firstOrNull ??
         ordered.where((term) => !term.value.start.isAfter(today)).firstOrNull;
-    if (active == null) throw const FormatException('教务学期列表缺少当前学期');
+    final target = semesterId == null
+        ? active
+        : ordered.where((term) => term.value.id == semesterId).firstOrNull;
+    if (target == null) {
+      throw FormatException(
+        semesterId == null ? '教务学期列表缺少当前学期' : '教务学期列表缺少所选学期',
+      );
+    }
     final response = await session.request(
       NeuqPage.schedule,
       form: {
         'ignoreHead': '1',
         'setting.kind': 'std',
         'startWeek': '',
-        'semester.id': active.key,
+        'semester.id': target.key,
         // EAMS supplies this internal ID on the verified student's own page.
         'ids': entry.student,
       },
     );
-    return Timetable([active.value], readNeuqCourses(response, active.value));
+    return SchoolTermTimetable(
+      semesters: [for (final term in ordered) term.value],
+      semester: target.value,
+      courses: readNeuqCourses(response, target.value),
+    );
   });
 
   @override

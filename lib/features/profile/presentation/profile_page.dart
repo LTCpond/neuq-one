@@ -1,8 +1,10 @@
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/school_reconnect_button.dart';
+import '../../../core/auth/guest_mode.dart';
 import '../../../core/auth/school_auth.dart';
 import '../../../core/diagnostics/diagnostics.dart';
 import '../../../core/network/official_browser.dart';
@@ -14,8 +16,10 @@ import '../../desktop_widgets/data/desktop_widget_bridge.dart';
 import '../../desktop_widgets/presentation/desktop_widgets_page.dart';
 import '../../timetable/presentation/timetable_settings_page.dart';
 import '../data/app_updates.dart';
+import 'about_app_sheet.dart';
 import 'cache_management_page.dart';
 import 'diagnostics_page.dart';
+import 'privacy_policy_page.dart';
 import 'update_prompt.dart';
 
 const _repositoryUrl = String.fromEnvironment(
@@ -54,6 +58,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<String?> _openLoginFromGuest() async {
+    await ref.read(guestModeProvider.notifier).exit();
+    if (mounted) context.go('/login');
+    return null;
   }
 
   Future<void> _forgetCredentials() => _run(() async {
@@ -122,6 +132,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                             status == SchoolConnection.offline ||
                             status == SchoolConnection.unknown)
                     ? const SchoolReconnectButton()
+                    : null,
+                loginAction: !_busy && status == SchoolConnection.disconnected
+                    ? TextButton.icon(
+                        onPressed: () => _run(_openLoginFromGuest),
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF293812),
+                        ),
+                        icon: const Icon(Icons.login_rounded, size: 17),
+                        label: const Text('登录学校账号'),
+                      )
                     : null,
                 onLogout:
                     status != SchoolConnection.unavailable &&
@@ -230,15 +250,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 const SizedBox(height: 6),
                 _ProfileTile(
                   icon: const Icon(Icons.verified_user_outlined),
-                  title: '隐私说明',
+                  title: '隐私政策',
                   accent: dark
                       ? (const Color(0xFF47365F), const Color(0xFFE2CCFF))
                       : (const Color(0xFFE9E1FA), const Color(0xFF744BB4)),
-                  onTap: () => _showInfo(
-                    '隐私说明',
-                    'NEUQ One 尊重并保护用户隐私。用户相关信息均在本地设备处理和存储，仅在使用相关功能时与学校系统或对应服务提供方进行必要的数据交互。\n\n'
-                        '本应用不会向项目维护者的服务器上传用户个人数据，不包含广告、行为追踪或用户数据统计功能，源代码公开可查。诊断信息只保存在本次运行的内存中，由用户手动复制。',
-                  ),
+                  onTap: () => openPrivacyPolicy(context),
                 ),
                 const SizedBox(height: 6),
                 _ProfileTile(
@@ -265,7 +281,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                   accent: dark
                       ? (const Color(0xFF25495A), const Color(0xFFAEE5FA))
                       : (const Color(0xFFDDF0F8), const Color(0xFF267795)),
-                  onTap: _showAbout,
+                  onTap: () => showAboutAppSheet(context),
                 ),
                 const SizedBox(height: 6),
                 _ProfileTile(
@@ -302,55 +318,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ),
     );
   }
-
-  Future<void> _showAbout() => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      scrollable: true,
-      title: Text(
-        ref.read(androidDebugBuildProvider)
-            ? '关于 NEUQ One · DEV'
-            : '关于 NEUQ One',
-      ),
-      content: const Text(
-        'NEUQ One 是面向东北大学秦皇岛分校学生的非官方开源校园工作台，学校的正式通知、成绩及业务办理均以官方系统为准。\n\n'
-        '如果您在使用过程中遇到问题，或有任何意见与建议，欢迎在 GitHub 提交 Issue，也欢迎通过 Pull Request（PR）参与开发，共同完善 NEUQ One。',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('关闭'),
-        ),
-        TextButton(
-          onPressed: _repositoryUrl.isEmpty
-              ? null
-              : () => openOfficialPage(context, '$_repositoryUrl/issues'),
-          child: const Text('问题反馈'),
-        ),
-        TextButton(
-          onPressed: _repositoryUrl.isEmpty
-              ? null
-              : () => openOfficialPage(context, '$_repositoryUrl/pulls'),
-          child: const Text('参与贡献'),
-        ),
-      ],
-    ),
-  );
-
-  Future<void> _showInfo(String title, String content) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      scrollable: true,
-      title: Text(title),
-      content: Text(content),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('关闭'),
-        ),
-      ],
-    ),
-  );
 }
 
 String _themeLabel(ThemeMode theme) => switch (theme) {
@@ -459,11 +426,13 @@ class _AccountCard extends StatelessWidget {
     required this.status,
     required this.onLogout,
     this.onReconnect,
+    this.loginAction,
   });
 
   final SchoolConnection status;
   final VoidCallback? onLogout;
   final Widget? onReconnect;
+  final Widget? loginAction;
 
   @override
   Widget build(BuildContext context) {
@@ -497,8 +466,8 @@ class _AccountCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: 3),
               child: Text(
                 switch (status) {
-                  SchoolConnection.unavailable ||
-                  SchoolConnection.disconnected => '统一身份认证',
+                  SchoolConnection.unavailable => '统一身份认证',
+                  SchoolConnection.disconnected => '游客模式 · 课表与学业需登录后查看',
                   SchoolConnection.connected => '教务会话正常',
                   SchoolConnection.restoring => '正在自动恢复教务连接',
                   SchoolConnection.expired => '教务会话待恢复，正在使用本地数据',
@@ -530,6 +499,8 @@ class _AccountCard extends StatelessWidget {
                   ),
           ),
           if (onReconnect case final action?)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: action),
+          if (loginAction case final action?)
             Padding(padding: const EdgeInsets.only(bottom: 8), child: action),
         ],
       ),

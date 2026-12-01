@@ -11,12 +11,16 @@ import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:neuq_one/app/app.dart';
+import 'package:neuq_one/app/guest_locked_page.dart';
 import 'package:neuq_one/app/login_motion.dart';
 import 'package:neuq_one/app/login_page.dart';
 import 'package:neuq_one/app/router.dart';
+import 'package:neuq_one/core/auth/guest_mode.dart';
 import 'package:neuq_one/core/auth/school_auth.dart';
 import 'package:neuq_one/core/auth/neuq_login_protocol.dart';
+import 'package:neuq_one/core/database/app_database.dart';
 import 'package:neuq_one/core/database/school_data.dart';
 import 'package:neuq_one/core/network/campus_access/campus_access_providers.dart';
 import 'package:neuq_one/core/network/campus_access/webvpn_session_manager.dart';
@@ -37,6 +41,7 @@ import 'package:neuq_one/features/grades/presentation/plan_completion_section.da
 import 'package:neuq_one/features/mail/data/campus_mail.dart';
 import 'package:neuq_one/features/mail/presentation/campus_mail_page.dart';
 import 'package:neuq_one/features/profile/data/course_reminders.dart';
+import 'package:neuq_one/features/profile/presentation/privacy_policy_page.dart';
 import 'package:neuq_one/features/services/data/campus_card_balance.dart';
 import 'package:neuq_one/features/services/data/campus_map.dart';
 import 'package:neuq_one/features/services/data/classroom_cache.dart';
@@ -123,6 +128,36 @@ void main() {
     expect(find.byType(ClassroomsPage), findsNothing);
   });
 
+  testWidgets('login footer stays at the bottom on a short screen', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          schoolAuthRepositoryProvider.overrideWithValue(
+            const _TestAuth(restore: false),
+          ),
+        ],
+        child: MaterialApp(
+          theme: appTheme(Brightness.light),
+          home: const LoginPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final brandTop = tester.getTopLeft(find.text('NEUQ One')).dy;
+    final rowLeft = tester.getTopLeft(find.text('隐私政策')).dx;
+    final rowRight = tester.getTopRight(find.text('关于应用')).dx;
+    final footerBottom = tester.getBottomLeft(find.text('关于应用')).dy;
+    expect((rowLeft + rowRight) / 2, closeTo(180, 2));
+    expect(brandTop, lessThan(100));
+    expect(footerBottom, greaterThan(640 - 80));
+    expect(footerBottom, lessThan(640 - 16));
+  });
+
   testWidgets('login layout follows the theme and skips reduced motion', (
     tester,
   ) async {
@@ -155,38 +190,70 @@ void main() {
       expect(reveal.progress.value, 1);
     }
     await tester.pumpAndSettle();
-    expect(find.text('校园一站式服务平台'), findsNothing);
-    final title = find.text('统一身份认证');
-    final brand = find.text('NEUQ');
-    final button = find.widgetWithText(FilledButton, '统一身份认证登录');
+    final lightPalette = appTheme(Brightness.light).extension<LoginPalette>()!;
+    final title = find.text('使用学校统一身份认证账号登录');
+    final brand = find.text('NEUQ One');
+    final button = find.widgetWithText(FilledButton, '登录');
     final input = find.byType(TextFormField).first;
+    final passwordInput = find.byType(TextFormField).last;
     expect(tester.getTopLeft(brand).dx, tester.getTopLeft(title).dx);
     expect(tester.getTopLeft(input).dx, tester.getTopLeft(title).dx);
-    expect(tester.getSize(input).height, inInclusiveRange(54, 56));
+    expect(tester.getSize(input).height, 52);
+    expect(tester.getSize(input), tester.getSize(passwordInput));
+    expect(tester.getSize(button).height, 54);
     expect(tester.getSize(button).width, tester.getSize(input).width);
+    expect(tester.getTopLeft(brand).dy, lessThan(tester.getTopLeft(title).dy));
+    expect(tester.getTopLeft(title).dy, lessThan(tester.getTopLeft(input).dy));
+    expect(
+      tester.getTopLeft(button).dy,
+      greaterThan(tester.getBottomLeft(input).dy),
+    );
+    expect(tester.widget<Text>(brand).style?.fontSize, 36);
     final formCenter =
-        (tester.getTopLeft(title).dy + tester.getBottomLeft(button).dy) / 2;
-    expect(formCenter, closeTo(422, 32));
+        (tester.getTopLeft(brand).dy +
+            tester.getBottomLeft(find.text('暂不登录，直接使用')).dy) /
+        2;
+    expect(formCenter, lessThan(844 / 2));
+    expect(formCenter, greaterThan(844 * .35));
     final lightRect = tester.getRect(input);
     expect(
       tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-      Colors.white,
+      lightPalette.background,
     );
-    expect(tester.widget<Text>(brand).style?.color, campusBlue);
+    expect(tester.widget<Text>(brand).style?.color, lightPalette.brand);
+    expect(find.text('直连学校认证系统，不经过第三方服务器'), findsOneWidget);
+    expect(find.text('独立开发的非官方校园应用'), findsOneWidget);
+    expect(find.text('隐私政策'), findsOneWidget);
+    expect(find.text('关于应用'), findsOneWidget);
+    expect(find.text('暂不登录，直接使用'), findsOneWidget);
+    expect(find.text('登录遇到问题'), findsNothing);
+    final footerTop = tester.getTopLeft(find.text('隐私政策')).dy;
+    expect(footerTop, greaterThan(844 * .85));
+    expect(footerTop, greaterThan(tester.getBottomLeft(button).dy));
+    expect(tester.getBottomLeft(find.text('关于应用')).dy, lessThan(844 - 16));
 
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     await tester.pumpAndSettle();
     final dark = appTheme(Brightness.dark);
+    final darkPalette = dark.extension<LoginPalette>()!;
     expect(
       tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-      dark.scaffoldBackgroundColor,
+      darkPalette.background,
     );
-    expect(tester.widget<Text>(brand).style?.color, dark.colorScheme.primary);
+    expect(tester.widget<Text>(brand).style?.color, darkPalette.brand);
     expect(tester.getRect(input), lightRect);
+    expect(
+      tester
+          .widget<FilledButton>(button)
+          .style
+          ?.backgroundColor
+          ?.resolve(<WidgetState>{}),
+      darkPalette.buttonBackground,
+    );
 
     tester.view.physicalSize = const Size(1080, 900);
     await tester.pumpAndSettle();
-    expect(tester.getSize(input).width, 400);
+    expect(tester.getSize(input).width, 480);
   });
 
   _appTest(
@@ -207,7 +274,7 @@ void main() {
         tester.widget<EditableText>(inputs.last).focusNode.hasFocus,
         isTrue,
       );
-      final button = find.widgetWithText(FilledButton, '统一身份认证登录');
+      final button = find.widgetWithText(FilledButton, '登录');
       await tester.ensureVisible(button);
       await tester.pumpAndSettle();
       expect(button.hitTestable(), findsOneWidget);
@@ -224,7 +291,7 @@ void main() {
     (tester) async {
       pendingLogin = Completer<SchoolSession>();
       final inputs = find.byType(EditableText);
-      final button = find.widgetWithText(FilledButton, '统一身份认证登录');
+      final button = find.widgetWithText(FilledButton, '登录');
       final size = tester.getSize(button);
       expect(find.byType(CheckboxListTile), findsNothing);
       expect(tester.widget<EditableText>(inputs.last).obscureText, isTrue);
@@ -277,7 +344,7 @@ void main() {
     await tester.tap(find.byType(CheckboxListTile));
     await tester.enterText(find.byType(TextFormField).at(0), '00001234');
     await tester.enterText(find.byType(TextFormField).at(1), 'test-password');
-    await tester.tap(find.text('统一身份认证登录'));
+    await tester.tap(find.text('登录'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
     expect(find.byType(NavigationBar), findsOneWidget);
@@ -298,15 +365,139 @@ void main() {
     await tester.tap(find.byTooltip('退出统一身份认证'));
     await tester.pump();
     expect(find.text('学校身份已验证'), findsOneWidget);
-    expect(find.text('统一身份认证登录'), findsNothing);
+    expect(find.text('登录'), findsNothing);
     expect(loginAuth.remembered, isTrue);
 
     pending.complete();
     await tester.pumpAndSettle();
     expect(loginAuth.remembered, isFalse);
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('统一身份认证登录'), findsOneWidget);
+    expect(find.text('登录'), findsOneWidget);
   }, auth: loginAuth);
+
+  test(
+    'guest mode persists independently from school authentication',
+    () async {
+      final prefs = _WidgetPreferences();
+      final first = ProviderContainer(
+        overrides: [preferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(first.dispose);
+      expect(await first.read(guestModeProvider.future), isFalse);
+      await first.read(guestModeProvider.notifier).enter();
+      expect(prefs.values[guestModePreferenceKey], isTrue);
+
+      final second = ProviderContainer(
+        overrides: [preferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(second.dispose);
+      expect(await second.read(guestModeProvider.future), isTrue);
+      await second.read(guestModeProvider.notifier).exit();
+      expect(prefs.values[guestModePreferenceKey], isFalse);
+    },
+  );
+
+  final guestPrefs = _WidgetPreferences();
+  _appTest(
+    'the login page enters a persisted guest mode without a school session',
+    (tester) async {
+      expect(find.byType(LoginPage), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      await tester.tap(find.text('暂不登录，直接使用'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoginPage), findsNothing);
+      expect(find.byType(ServicesPage), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(
+        _router(tester).routeInformationProvider.value.uri.path,
+        '/services',
+      );
+      expect(guestPrefs.values[guestModePreferenceKey], isTrue);
+      expect(find.byType(TimetablePage), findsNothing);
+    },
+    auth: const _TestAuth(restore: false),
+    preferences: guestPrefs,
+    denyDatabase: true,
+  );
+
+  _appTest(
+    'a persisted guest start opens services and gates account-only tabs',
+    (tester) async {
+      expect(find.byType(ServicesPage), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      await _tab(tester, '课表');
+      expect(find.byType(GuestLockedPage), findsOneWidget);
+      expect(find.text('登录后查看课表'), findsOneWidget);
+      expect(find.byType(TimetablePage), findsNothing);
+      await _tab(tester, '学业');
+      expect(find.text('登录后查看学业'), findsOneWidget);
+      expect(find.byType(AcademicPage), findsNothing);
+      await _tab(tester, '我的');
+      expect(find.text('未登录'), findsOneWidget);
+      expect(find.text('登录学校账号'), findsOneWidget);
+      expect(find.text('偏好设置'), findsOneWidget);
+      expect(find.byType(LoginPage), findsNothing);
+    },
+    auth: const _TestAuth(restore: false),
+    guest: true,
+    denyDatabase: true,
+    onRefresh: (section) => fail('游客模式不应同步教务数据'),
+  );
+
+  _appTest(
+    'signing in from guest mode switches to the account and logout returns to login',
+    (tester) async {
+      await tester.tap(find.text('暂不登录，直接使用'));
+      await tester.pumpAndSettle();
+      await _tab(tester, '课表');
+      await tester.tap(find.text('登录学校账号'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoginPage), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField).first, '00001234');
+      await tester.enterText(find.byType(TextFormField).last, 'test-password');
+      await tester.tap(find.widgetWithText(FilledButton, '登录'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoginPage), findsNothing);
+      expect(find.byType(TimetablePage), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+
+      await _tab(tester, '我的');
+      await tester.ensureVisible(find.byTooltip('退出统一身份认证'));
+      await tester.tap(find.byTooltip('退出统一身份认证'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoginPage), findsOneWidget);
+      expect(find.text('暂不登录，直接使用'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+    },
+    auth: const _TestAuth(restore: false),
+    denyDatabase: true,
+  );
+
+  _appTest('privacy policy and about are available before signing in', (
+    tester,
+  ) async {
+    await tester.ensureVisible(find.text('隐私政策'));
+    await tester.tap(find.text('隐私政策'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PrivacyPolicyPage), findsOneWidget);
+    expect(find.text('NEUQ One 隐私政策'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginPage), findsOneWidget);
+
+    await tester.ensureVisible(find.text('关于应用'));
+    await tester.tap(find.text('关于应用'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('关于 NEUQ One'), findsOneWidget);
+    expect(find.text('官方网站'), findsOneWidget);
+    expect(find.text('GitHub 开源仓库'), findsOneWidget);
+    expect(find.text('问题反馈'), findsOneWidget);
+    expect(find.text('MIT License'), findsOneWidget);
+    expect(find.textContaining('非官方开源校园应用'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('关于 NEUQ One'), findsNothing);
+  }, auth: const _TestAuth(restore: false));
 
   final profileAuth = _RememberingTestAuth(remembered: true);
   _appTest(
@@ -348,17 +539,30 @@ void main() {
         '/profile',
       );
 
-      final privacy = find.text('隐私说明');
+      final privacy = find.text('隐私政策');
       await tester.ensureVisible(privacy);
       await tester.tap(privacy);
       await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'NEUQ One 尊重并保护用户隐私。用户相关信息均在本地设备处理和存储，仅在使用相关功能时与学校系统或对应服务提供方进行必要的数据交互。\n\n'
-          '本应用不会向项目维护者的服务器上传用户个人数据，不包含广告、行为追踪或用户数据统计功能，源代码公开可查。诊断信息只保存在本次运行的内存中，由用户手动复制。',
-        ),
-        findsOneWidget,
+      expect(find.byType(PrivacyPolicyPage), findsOneWidget);
+      expect(find.text('NEUQ One 隐私政策'), findsOneWidget);
+      expect(find.text('更新日期：2026年12月1日'), findsOneWidget);
+      expect(find.textContaining('我们重视您的个人隐私与信息安全'), findsOneWidget);
+      final policyScroll = find.descendant(
+        of: find.byType(PrivacyPolicyPage),
+        matching: find.byType(Scrollable),
       );
+      await tester.scrollUntilVisible(
+        find.text('十、联系我们'),
+        400,
+        scrollable: policyScroll.first,
+      );
+      expect(find.text('十、联系我们'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('与东北大学及东北大学秦皇岛分校无隶属关系'),
+        400,
+        scrollable: policyScroll.first,
+      );
+      expect(find.textContaining('与东北大学及东北大学秦皇岛分校无隶属关系'), findsOneWidget);
     },
     auth: profileAuth,
   );
@@ -1207,6 +1411,154 @@ void main() {
     onRefresh: refreshed.add,
   );
 
+  final schoolActiveTerm = Semester(
+    id: 'school:active',
+    name: '2026-2027 秋季学期',
+    start: sampleTerm.start.add(const Duration(days: 7)),
+    weeks: 18,
+  );
+  final schoolHistoryTerm = Semester(
+    id: 'school:history',
+    name: '2024-2025 秋季学期',
+    start: DateTime.utc(2024, 9, 2),
+    weeks: 18,
+  );
+  final schoolActiveCourse = Course(
+    id: 'school:active-course',
+    semesterId: schoolActiveTerm.id,
+    name: '当前课程',
+    teacher: '测试教师',
+    room: '测试楼101',
+    weekday: DateTime.monday,
+    startMinute: neuqPeriods.first.start,
+    endMinute: neuqPeriods[1].end,
+    weeks: const [1],
+    colorIndex: 0,
+  );
+  final schoolHistoryCourse = Course(
+    id: 'school:history-course',
+    semesterId: schoolHistoryTerm.id,
+    name: '历史课程',
+    teacher: '测试教师',
+    room: '测试楼101',
+    weekday: DateTime.tuesday,
+    startMinute: neuqPeriods.first.start,
+    endMinute: neuqPeriods[1].end,
+    weeks: const [1],
+    colorIndex: 1,
+  );
+  final schoolTimetable = Timetable(
+    [schoolActiveTerm, schoolHistoryTerm],
+    [schoolActiveCourse, schoolHistoryCourse],
+  );
+
+  var historyTermRefreshes = 0;
+  _appTest(
+    'the timetable semester menu opens cached historical terms',
+    (tester) async {
+      await _tab(tester, '课表');
+      expect(find.text('当前课程'), findsOneWidget);
+      await tester.tap(find.byTooltip('选择学期'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          CheckedPopupMenuItem<String>,
+          schoolHistoryTerm.name,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('历史课程'), findsOneWidget);
+      expect(find.text('当前课程'), findsNothing);
+      await tester.tap(find.text('历史课程'));
+      await tester.pumpAndSettle();
+      expect(find.text('教务课表 · 由学校更新'), findsOneWidget);
+      expect(find.text('编辑课程'), findsNothing);
+      Navigator.of(tester.element(find.text('教务课表 · 由学校更新'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('课表选项'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重新读取此学期课表'));
+      await tester.pumpAndSettle();
+      expect(historyTermRefreshes, 1);
+    },
+    initialTimetable: Timetable([sampleTerm], []),
+    schoolTimetable: SchoolCache(
+      schoolTimetable,
+      DateTime.utc(2026, 12, 1),
+      fetchedSemesters: {schoolActiveTerm.id, schoolHistoryTerm.id},
+    ),
+    schoolDataSource: const _WidgetSchoolSource(),
+    onRefresh: (_) {},
+    onTermRefresh: (ref, request) async {
+      historyTermRefreshes++;
+    },
+  );
+
+  _appTest(
+    'an uncached historical term reports progress while it loads',
+    (tester) async {
+      await _tab(tester, '课表');
+      await tester.tap(find.byTooltip('选择学期'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          CheckedPopupMenuItem<String>,
+          schoolHistoryTerm.name,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.textContaining('正在读取「${schoolHistoryTerm.name}」'),
+        findsOneWidget,
+      );
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    },
+    initialTimetable: Timetable([sampleTerm], []),
+    schoolTimetable: SchoolCache(
+      schoolTimetable,
+      DateTime.utc(2026, 12, 1),
+      fetchedSemesters: {schoolActiveTerm.id},
+    ),
+    schoolDataSource: const _WidgetSchoolSource(),
+    onRefresh: (_) {},
+    onTermRefresh: (ref, request) => Completer<void>().future,
+  );
+
+  var historyTermReads = 0;
+  _appTest(
+    'a failed historical term read keeps the semester menu usable',
+    (tester) async {
+      await _tab(tester, '课表');
+      await tester.tap(find.byTooltip('选择学期'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          CheckedPopupMenuItem<String>,
+          schoolHistoryTerm.name,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('暂时无法读取此学期课表'), findsOneWidget);
+      await tester.tap(find.widgetWithText(OutlinedButton, '重试'));
+      await tester.pumpAndSettle();
+      expect(historyTermReads, 2);
+      expect(find.text('暂时无法读取此学期课表'), findsOneWidget);
+    },
+    initialTimetable: Timetable([sampleTerm], []),
+    schoolTimetable: SchoolCache(
+      schoolTimetable,
+      DateTime.utc(2026, 12, 1),
+      fetchedSemesters: {schoolActiveTerm.id},
+    ),
+    schoolDataSource: const _WidgetSchoolSource(),
+    onRefresh: (_) {},
+    onTermRefresh: (ref, request) async {
+      historyTermReads++;
+      throw const FormatException('测试读取失败');
+    },
+  );
+
   _appTest(
     'services display the saved campus card balance and open the card route',
     (tester) async {
@@ -1214,8 +1566,8 @@ void main() {
       expect(find.text('¥12.34'), findsOneWidget);
       await tester.tap(find.text('校园卡'));
       await tester.pumpAndSettle();
-      expect(find.text('打开学校校园卡'), findsOneWidget);
-      expect(find.text('在浏览器打开'), findsOneWidget);
+      expect(find.text('需要统一身份认证'), findsOneWidget);
+      expect(find.text('在浏览器打开'), findsNothing);
     },
     campusCardBalance: (cents: 1234, readAt: DateTime.utc(2026, 1, 1)),
   );
@@ -1584,6 +1936,8 @@ void main() {
     await tester.tap(mail);
     await tester.pumpAndSettle();
     expect(find.byType(CampusMailPage), findsOneWidget);
+    expect(find.text('需要统一身份认证'), findsOneWidget);
+    expect(find.text('打开学校邮箱'), findsNothing);
     await _tab(tester, '课表');
     await _tab(tester, '服务');
     expect(find.byType(CampusMailPage), findsOneWidget);
@@ -2315,13 +2669,13 @@ void main() {
 
   final fusionDate = DateTime.utc(2026, 12, 7);
   final fusionTerm = Semester(
-    id: 'school:fusion-test',
+    id: 'fusion-term',
     name: '融合测试学期',
     start: fusionDate.subtract(const Duration(days: 7)),
     weeks: 3,
   );
   final fusionCourse = Course(
-    id: 'school:fusion-course',
+    id: 'fusion-course',
     semesterId: fusionTerm.id,
     name: '融合课程',
     teacher: '任课教师',
@@ -2344,7 +2698,7 @@ void main() {
     (tester) async {
       final week = find.byType(WeekTimetable);
       final course = find.byKey(
-        const ValueKey('timetable-course-school:fusion-course'),
+        const ValueKey('timetable-course-fusion-course'),
       );
       final exam = find.byKey(
         ValueKey('timetable-exam-fusion-exam-$fusionDate'),
@@ -2574,9 +2928,15 @@ void _appTest(
   Future<void> Function(WidgetTester) scenario, {
   _TestAuth auth = const _TestAuth(),
   Future<void> Function(WidgetTester)? beforeSettle,
+  bool guest = false,
+  bool denyDatabase = false,
+  _WidgetPreferences? preferences,
   SchoolGradeBook? schoolGrades,
   PlanCompletion? planCompletion,
   Timetable? initialTimetable,
+  SchoolCache<Timetable>? schoolTimetable,
+  SchoolDataSource? schoolDataSource,
+  Future<void> Function(Ref, SchoolTimetableTermRequest)? onTermRefresh,
   List<Exam>? initialExams,
   CampusCardBalance? campusCardBalance,
   CampusCardRepository? campusCardRepository,
@@ -2593,6 +2953,8 @@ void _appTest(
 }) {
   testWidgets(description, (tester) async {
     final timetable = _TestTimetable();
+    final prefs = preferences ?? _WidgetPreferences();
+    if (guest) prefs.values[guestModePreferenceKey] = true;
     final grades = _TestGrades();
     final exams = _TestExams();
     final classroomCache = _WidgetClassroomCache();
@@ -2620,6 +2982,11 @@ void _appTest(
         ProviderScope(
           overrides: [
             schoolAuthRepositoryProvider.overrideWithValue(auth),
+            preferencesProvider.overrideWithValue(prefs),
+            if (denyDatabase)
+              databaseProvider.overrideWith(
+                (ref) => throw StateError('游客模式不得读取账号数据库'),
+              ),
             if (vpnProtocol != null) ...[
               webVpnProtocolProvider.overrideWithValue(vpnProtocol),
               campusAccessSettingsProvider.overrideWith(
@@ -2631,6 +2998,16 @@ void _appTest(
             if (onRefresh != null)
               schoolRefreshProvider.overrideWith(
                 (ref, section) async => onRefresh(section),
+              ),
+            if (schoolTimetable != null)
+              schoolTimetableCacheProvider.overrideWith(
+                (ref) => AsyncData<SchoolCache<Timetable>?>(schoolTimetable),
+              ),
+            if (schoolDataSource != null)
+              schoolDataSourceProvider.overrideWithValue(schoolDataSource),
+            if (onTermRefresh != null)
+              schoolTimetableTermRefreshProvider.overrideWith(
+                (ref, request) => onTermRefresh(ref, request),
               ),
             schoolGradesCacheProvider.overrideWith(
               (ref) => Stream<SchoolCache<SchoolGradeBook>?>.value(
@@ -2965,6 +3342,42 @@ class _RememberingTestAuth extends _TestAuth {
   }
 }
 
+class _WidgetPreferences implements SharedPreferencesAsync {
+  final values = <String, Object>{};
+
+  @override
+  Future<bool?> getBool(String key) async => values[key] as bool?;
+
+  @override
+  Future<int?> getInt(String key) async => values[key] as int?;
+
+  @override
+  Future<String?> getString(String key) async => values[key] as String?;
+
+  @override
+  Future<void> setBool(String key, bool value) async {
+    values[key] = value;
+  }
+
+  @override
+  Future<void> setInt(String key, int value) async {
+    values[key] = value;
+  }
+
+  @override
+  Future<void> setString(String key, String value) async {
+    values[key] = value;
+  }
+
+  @override
+  Future<void> remove(String key) async {
+    values.remove(key);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _TestSettings extends SettingsController {
   @override
   Future<AppSettings> build() async => const AppSettings();
@@ -3010,6 +3423,13 @@ class _TestTimetable implements TimetableRepository {
     _courses.remove(id);
     changes.add(_data);
   }
+}
+
+class _WidgetSchoolSource implements SchoolDataSource {
+  const _WidgetSchoolSource();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _TestGrades implements GradesRepository {

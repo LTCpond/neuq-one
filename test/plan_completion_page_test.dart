@@ -861,5 +861,6 @@ class _TestPlanSource implements SchoolDataSource {
   Future<SchoolGradeBook> fetchGrades() async => throw UnimplementedError();
 
   @override
-  Future<Timetable> fetchTimetable() async => throw UnimplementedError();
+  Future<SchoolTermTimetable> fetchTimetable({String? semesterId}) async =>
+      throw UnimplementedError();
 }

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/auth/guest_mode.dart';
 import '../core/auth/school_auth.dart';
 import '../core/database/school_data.dart';
 import '../core/diagnostics/diagnostics.dart';
@@ -25,7 +28,7 @@ class NeuqOneApp extends ConsumerStatefulWidget {
 }
 
 class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
-  bool _restoringSession = true;
+  bool _booted = false;
   bool _updateStarted = false;
   static const _schoolResumeInterval = Duration(minutes: 5);
   DateTime? _backgroundedAt;
@@ -49,6 +52,17 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _openExamNotification().ignore();
           });
+        }
+      },
+      fireImmediately: true,
+    );
+    ref.listenManual(
+      schoolSessionProvider.select((state) => state.asData?.value?.subject),
+      (_, subject) {
+        if (subject == null) return;
+        // A verified school account always wins over a stale guest choice.
+        if (ref.read(guestModeProvider).value == true) {
+          unawaited(ref.read(guestModeProvider.notifier).exit());
         }
       },
       fireImmediately: true,
@@ -78,6 +92,7 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
   }
 
   Future<void> _openExamNotification() async {
+    if (!_booted) return;
     final subject = ref.read(schoolSessionProvider).asData?.value?.subject;
     if (subject == null) return;
     try {
@@ -100,7 +115,7 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
   }
 
   Future<void> _onWidgetMessage(MethodCall call) async {
-    if (call.method != 'navigationAvailable' || !mounted) return;
+    if (!_booted || call.method != 'navigationAvailable' || !mounted) return;
     final subject = ref.read(schoolSessionProvider).asData?.value?.subject;
     if (subject == null) return;
     try {
@@ -171,7 +186,7 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
 
   void _startUpdateCheck() {
     if (!mounted ||
-        _restoringSession ||
+        !_booted ||
         _updateStarted ||
         kIsWeb ||
         ref.read(androidDebugBuildProvider) ||
@@ -206,34 +221,55 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
   Widget build(BuildContext context) {
     ref.watch(desktopWidgetSyncProvider);
     ref.watch(examConflictReminderSyncProvider);
-    if (_restoringSession) {
-      _restoringSession = ref.watch(
+    if (!_booted) {
+      // Wait for both the school session and the persisted guest choice before
+      // revealing the shell, so a guest start never flashes the login page.
+      final sessionLoading = ref.watch(
         schoolSessionProvider.select((session) => session.isLoading),
       );
+      final guestLoading = ref.watch(
+        guestModeProvider.select((guest) => guest.isLoading),
+      );
+      _booted = !(sessionLoading || guestLoading);
     }
     final settings = ref.watch(settingsProvider).value;
     final developmentBuild = ref.watch(androidDebugBuildProvider);
-    if (!developmentBuild && !_restoringSession && !_updateStarted) {
+    final themeMode = settings?.theme ?? ThemeMode.system;
+    final title = developmentBuild ? 'NEUQ One Dev' : 'NEUQ One';
+    if (!_booted) {
+      // Wait for both the school session and the persisted guest choice before
+      // creating the router, so the initial tab already reflects the access
+      // mode and a guest start never flashes the login page.
+      return MaterialApp(
+        title: title,
+        debugShowCheckedModeBanner: false,
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [Locale('zh', 'CN')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: appTheme(Brightness.light),
+        darkTheme: appTheme(Brightness.dark),
+        themeMode: themeMode,
+        home: const Scaffold(
+          body: Center(
+            child: CircularProgressIndicator(semanticsLabel: '正在恢复登录状态'),
+          ),
+        ),
+      );
+    }
+    if (!developmentBuild && !_updateStarted) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _startUpdateCheck());
     }
     ref.listen(reminderSyncProvider, (_, _) {});
     return MaterialApp.router(
-      title: developmentBuild ? 'NEUQ One Dev' : 'NEUQ One',
+      title: title,
       debugShowCheckedModeBanner: false,
       locale: const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: appTheme(Brightness.light),
       darkTheme: appTheme(Brightness.dark),
-      themeMode: settings?.theme ?? ThemeMode.system,
+      themeMode: themeMode,
       routerConfig: ref.watch(routerProvider),
-      builder: _restoringSession
-          ? (context, child) => const Scaffold(
-              body: Center(
-                child: CircularProgressIndicator(semanticsLabel: '正在恢复登录状态'),
-              ),
-            )
-          : null,
     );
   }
 }

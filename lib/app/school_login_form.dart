@@ -14,12 +14,14 @@ class SchoolLoginForm extends StatefulWidget {
     this.canSubmit = true,
     this.initialFailure,
     this.standalone = false,
+    this.compact = false,
   });
 
   final bool canRememberPassword;
   final bool canSubmit;
   final SchoolRequestFailure? initialFailure;
   final bool standalone;
+  final bool compact;
   final Future<void> Function(
     NeuqCredentials credentials,
     bool rememberPassword,
@@ -86,7 +88,6 @@ class _SchoolLoginFormState extends State<SchoolLoginForm> {
     required IconData icon,
     Widget? suffix,
   }) {
-    if (!widget.standalone) return InputDecoration(labelText: label);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
@@ -109,14 +110,14 @@ class _SchoolLoginFormState extends State<SchoolLoginForm> {
     );
   }
 
-  Widget _passwordToggle(Duration duration) {
-    final colors = Theme.of(context).colorScheme;
+  Widget _passwordToggle(Duration duration, LoginPalette palette) {
     return IconButton(
       onPressed: _submitting
           ? null
           : () => setState(() => _obscurePassword = !_obscurePassword),
       tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
-      color: colors.onSurfaceVariant,
+      color: palette.icon,
+      visualDensity: VisualDensity.compact,
       icon: AnimatedSwitcher(
         duration: duration,
         child: Icon(
@@ -130,139 +131,310 @@ class _SchoolLoginFormState extends State<SchoolLoginForm> {
     );
   }
 
+  InputDecoration _standaloneFieldDecoration(
+    LoginPalette palette, {
+    Widget? suffix,
+  }) {
+    OutlineInputBorder border(Color color) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: BorderSide(color: color),
+    );
+
+    return InputDecoration(
+      filled: true,
+      fillColor: palette.fieldFill,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      border: border(palette.fieldBorder),
+      enabledBorder: border(palette.fieldBorder),
+      focusedBorder: border(palette.focusBorder),
+      disabledBorder: border(palette.fieldBorder),
+      errorBorder: border(Theme.of(context).colorScheme.error),
+      focusedErrorBorder: border(Theme.of(context).colorScheme.error),
+      errorMaxLines: 2,
+      errorStyle: const TextStyle(fontSize: 12, height: 1.35),
+      suffixIconConstraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      suffixIcon: suffix,
+    );
+  }
+
+  Widget _standaloneField({
+    required LoginPalette palette,
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required String? Function(String?) validator,
+    required TextInputAction textInputAction,
+    TextInputType? keyboardType,
+    bool obscureText = false,
+    bool readOnly = false,
+    Widget? suffix,
+    void Function(String)? onFieldSubmitted,
+    Iterable<String>? autofillHints,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: EdgeInsets.only(left: 2, bottom: widget.compact ? 6 : 8),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: palette.label,
+          ),
+        ),
+      ),
+      Semantics(
+        label: label,
+        child: TextFormField(
+          controller: controller,
+          focusNode: focusNode,
+          readOnly: readOnly,
+          keyboardType: keyboardType,
+          textInputAction: textInputAction,
+          obscureText: obscureText,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          autofillHints: autofillHints,
+          style: TextStyle(fontSize: 16, color: palette.fieldText),
+          cursorColor: palette.fieldText,
+          textAlignVertical: TextAlignVertical.center,
+          decoration: _standaloneFieldDecoration(palette, suffix: suffix),
+          validator: validator,
+          onFieldSubmitted: onFieldSubmitted,
+        ),
+      ),
+    ],
+  );
+
+  Widget _errorView(
+    SchoolRequestFailure failure,
+    ThemeData theme,
+    LoginPalette palette,
+  ) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            failure.message,
+            style: TextStyle(
+              color: theme.colorScheme.error,
+              fontSize: 13,
+              height: 1.45,
+            ),
+          ),
+        ),
+        if (failure.requiresOfficialLogin)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () =>
+                  openOfficialPage(context, schoolWebEntry.toString()),
+              style: TextButton.styleFrom(
+                foregroundColor: palette.link,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('在系统浏览器打开教务'),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _standaloneForm(
+    BuildContext context, {
+    required LoginPalette palette,
+    required Duration duration,
+    required Widget? error,
+  }) {
+    final fieldGap = widget.compact ? 12.0 : 18.0;
+    final rememberGap = widget.compact ? 4.0 : 8.0;
+    final submitGap = widget.compact ? 16.0 : 22.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _standaloneField(
+          palette: palette,
+          label: '学号',
+          controller: _username,
+          focusNode: _usernameFocus,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.next,
+          readOnly: _submitting,
+          autofillHints: const [AutofillHints.username],
+          validator: (value) =>
+              schoolSubjectForStudentCode(value?.trim() ?? '') == null
+              ? '请输入有效学号'
+              : null,
+        ),
+        SizedBox(height: fieldGap),
+        _standaloneField(
+          palette: palette,
+          label: '密码',
+          controller: _password,
+          focusNode: _passwordFocus,
+          obscureText: _obscurePassword,
+          textInputAction: TextInputAction.done,
+          readOnly: _submitting,
+          autofillHints: const [AutofillHints.password],
+          suffix: _passwordToggle(duration, palette),
+          validator: (value) => value == null || value.isEmpty ? '请输入密码' : null,
+          onFieldSubmitted: (_) => _submit(),
+        ),
+        if (widget.canRememberPassword) ...[
+          SizedBox(height: rememberGap),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            visualDensity: VisualDensity.compact,
+            value: _rememberPassword,
+            onChanged: _submitting
+                ? null
+                : (value) => setState(() => _rememberPassword = value ?? false),
+            activeColor: palette.buttonBackground,
+            checkColor: palette.buttonForeground,
+            side: BorderSide(color: palette.fieldBorder, width: 1.5),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            title: Text(
+              '在此设备记住密码',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: palette.title,
+              ),
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                '加密保存在本机，用于教务续登及学校远程访问服务按需认证。',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.45,
+                  color: palette.subtitle,
+                ),
+              ),
+            ),
+          ),
+        ],
+        SizedBox(height: submitGap),
+        _LoginSubmitButton(
+          submitting: _submitting,
+          onPressed: widget.canSubmit && !_submitting ? _submit : null,
+          duration: duration,
+        ),
+        if (duration != Duration.zero)
+          AnimatedSize(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: error == null
+                ? const SizedBox.shrink()
+                : TweenAnimationBuilder<double>(
+                    key: ValueKey(_failure),
+                    duration: duration,
+                    tween: Tween(begin: 0, end: 1),
+                    builder: (context, opacity, child) =>
+                        Opacity(opacity: opacity, child: child),
+                    child: error,
+                  ),
+          )
+        else
+          ?error,
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = LoginPalette.of(context);
     final duration = loginMotionDisabled(context)
         ? Duration.zero
         : const Duration(milliseconds: 160);
     final failure = _failure;
-    final error = failure == null
-        ? null
-        : Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    failure.message,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                ),
-                if (failure.requiresOfficialLogin)
-                  TextButton.icon(
-                    onPressed: () =>
-                        openOfficialPage(context, schoolWebEntry.toString()),
-                    icon: const Icon(Icons.open_in_new),
-                    label: const Text('在系统浏览器打开教务'),
-                  ),
-              ],
-            ),
-          );
+    final error = failure == null ? null : _errorView(failure, theme, palette);
 
     return PopScope(
       canPop: !_submitting,
       child: Form(
         key: _form,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextFormField(
-              controller: _username,
-              focusNode: _usernameFocus,
-              readOnly: _submitting,
-              keyboardType: TextInputType.number,
-              textInputAction: TextInputAction.next,
-              decoration: _fieldDecoration(
-                label: '学号',
-                focus: _usernameFocus,
-                icon: Icons.person_outline,
-              ),
-              validator: (value) =>
-                  schoolSubjectForStudentCode(value?.trim() ?? '') == null
-                  ? '请输入有效学号'
-                  : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _password,
-              focusNode: _passwordFocus,
-              readOnly: _submitting,
-              obscureText: _obscurePassword,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              textInputAction: TextInputAction.done,
-              decoration: _fieldDecoration(
-                label: '统一身份认证密码',
-                focus: _passwordFocus,
-                icon: Icons.lock_outline,
-                suffix: widget.standalone ? _passwordToggle(duration) : null,
-              ),
-              validator: (value) =>
-                  value == null || value.isEmpty ? '请输入密码' : null,
-              onFieldSubmitted: (_) => _submit(),
-            ),
-            if (widget.canRememberPassword) ...[
-              if (widget.standalone) const SizedBox(height: 6),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: _rememberPassword,
-                onChanged: _submitting
-                    ? null
-                    : (value) =>
-                          setState(() => _rememberPassword = value ?? false),
-                title: Text(
-                  '在此设备记住密码',
-                  style: widget.standalone ? theme.textTheme.bodyMedium : null,
-                ),
-                subtitle: Text(
-                  '加密保存在本机，用于教务续登及学校远程访问服务按需认证。',
-                  style: widget.standalone
-                      ? theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        )
-                      : null,
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            if (widget.standalone)
-              _LoginSubmitButton(
-                submitting: _submitting,
-                onPressed: widget.canSubmit && !_submitting ? _submit : null,
+        child: widget.standalone
+            ? _standaloneForm(
+                context,
+                palette: palette,
                 duration: duration,
+                error: error,
               )
-            else if (_submitting)
-              const LinearProgressIndicator()
-            else
-              FilledButton(
-                onPressed: widget.canSubmit ? _submit : null,
-                child: const Text('统一身份认证登录'),
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    controller: _username,
+                    focusNode: _usernameFocus,
+                    readOnly: _submitting,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.next,
+                    decoration: _fieldDecoration(
+                      label: '学号',
+                      focus: _usernameFocus,
+                      icon: Icons.person_outline,
+                    ),
+                    validator: (value) =>
+                        schoolSubjectForStudentCode(value?.trim() ?? '') == null
+                        ? '请输入有效学号'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _password,
+                    focusNode: _passwordFocus,
+                    readOnly: _submitting,
+                    obscureText: _obscurePassword,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    textInputAction: TextInputAction.done,
+                    decoration: _fieldDecoration(
+                      label: '统一身份认证密码',
+                      focus: _passwordFocus,
+                      icon: Icons.lock_outline,
+                    ),
+                    validator: (value) =>
+                        value == null || value.isEmpty ? '请输入密码' : null,
+                    onFieldSubmitted: (_) => _submit(),
+                  ),
+                  if (widget.canRememberPassword)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _rememberPassword,
+                      onChanged: _submitting
+                          ? null
+                          : (value) => setState(
+                              () => _rememberPassword = value ?? false,
+                            ),
+                      title: const Text('在此设备记住密码'),
+                      subtitle: const Text('加密保存在本机，用于教务续登及学校远程访问服务按需认证。'),
+                    ),
+                  const SizedBox(height: 16),
+                  if (_submitting)
+                    const LinearProgressIndicator()
+                  else
+                    FilledButton(
+                      onPressed: widget.canSubmit ? _submit : null,
+                      child: const Text('统一身份认证登录'),
+                    ),
+                  ?error,
+                ],
               ),
-            if (widget.standalone && duration != Duration.zero)
-              AnimatedSize(
-                duration: duration,
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                child: error == null
-                    ? const SizedBox.shrink()
-                    : TweenAnimationBuilder<double>(
-                        key: ValueKey(failure),
-                        duration: duration,
-                        tween: Tween(begin: 0, end: 1),
-                        builder: (context, opacity, child) =>
-                            Opacity(opacity: opacity, child: child),
-                        child: error,
-                      ),
-              )
-            else
-              ?error,
-          ],
-        ),
       ),
     );
   }
@@ -316,55 +488,65 @@ class _LoginSubmitButtonState extends State<_LoginSubmitButton> {
   }
 
   @override
-  Widget build(BuildContext context) => Listener(
-    onPointerDown: (_) => _setPressed(widget.onPressed != null),
-    onPointerUp: (_) => _setPressed(false),
-    onPointerCancel: (_) => _setPressed(false),
-    child: AnimatedScale(
-      scale:
-          _pressed &&
-              widget.onPressed != null &&
-              widget.duration != Duration.zero
-          ? .98
-          : 1,
-      duration: widget.duration,
-      curve: Curves.easeOutCubic,
-      child: FilledButton(
-        onPressed: widget.onPressed,
-        style: FilledButton.styleFrom(
-          backgroundColor: campusBlue,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: widget.submitting ? campusBlue : null,
-          minimumSize: const Size.fromHeight(56),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          textStyle: Theme.of(context).textTheme.titleMedium,
-        ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Opacity(
-              opacity: widget.submitting ? 0 : 1,
-              child: const Text('统一身份认证登录', textAlign: TextAlign.center),
+  Widget build(BuildContext context) {
+    final palette = LoginPalette.of(context);
+    return Listener(
+      onPointerDown: (_) => _setPressed(widget.onPressed != null),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
+      child: AnimatedScale(
+        scale:
+            _pressed &&
+                widget.onPressed != null &&
+                widget.duration != Duration.zero
+            ? .98
+            : 1,
+        duration: widget.duration,
+        curve: Curves.easeOutCubic,
+        child: SizedBox(
+          height: 54,
+          child: FilledButton(
+            onPressed: widget.onPressed,
+            style: FilledButton.styleFrom(
+              backgroundColor: palette.buttonBackground,
+              foregroundColor: palette.buttonForeground,
+              disabledBackgroundColor: palette.buttonBackground,
+              disabledForegroundColor: palette.buttonForeground,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              textStyle: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-            if (widget.submitting)
-              const Positioned.fill(
-                child: Center(
-                  child: SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
-                      semanticsLabel: '正在登录',
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Opacity(
+                  opacity: widget.submitting ? 0 : 1,
+                  child: const Text('登录', textAlign: TextAlign.center),
+                ),
+                if (widget.submitting)
+                  Positioned.fill(
+                    child: Center(
+                      child: SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(
+                          color: palette.buttonForeground,
+                          strokeWidth: 2,
+                          semanticsLabel: '正在登录',
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

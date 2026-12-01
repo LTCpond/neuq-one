@@ -21,19 +21,14 @@ class CampusCardPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final repository = ref.watch(campusCardRepositoryProvider);
     if (repository != null) return _CampusCardWebView(repository: repository);
-    return CampusScreen(
+    return const CampusScreen(
       title: '校园卡',
       body: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(16),
         child: StatePanel(
-          '打开学校校园卡',
-          '可通过学校统一身份认证查看余额和卡务服务。',
+          '需要统一身份认证',
+          '登录学校统一身份认证账号后，可查看校园卡余额和使用卡务服务。',
           icon: Icons.credit_card_outlined,
-          action: FilledButton(
-            onPressed: () =>
-                openOfficialPage(context, campusCardEntry.toString()),
-            child: const Text('在浏览器打开'),
-          ),
         ),
       ),
     );

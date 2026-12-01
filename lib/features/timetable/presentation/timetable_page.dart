@@ -36,6 +36,7 @@ class TimetablePage extends ConsumerStatefulWidget {
 class _TimetablePageState extends ConsumerState<TimetablePage> {
   String? _semesterId;
   int? _week;
+  int _termGeneration = 0;
   String? _openedWidgetRequest;
 
   void _openWidgetCourse(Timetable? data, TimetableRepository repository) {
@@ -108,6 +109,20 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       ),
     );
     final cache = ref.watch(schoolTimetableCacheProvider);
+    final fetched = cache.value?.fetchedSemesters ?? const <String>{};
+    final schoolTerm = semester == null
+        ? null
+        : (isSchoolRecord(semester.id) ? semester : null);
+    final termReady = schoolTerm == null || fetched.contains(schoolTerm.id);
+    final termRequest =
+        schoolTerm == null ||
+            !sourceReady ||
+            (termReady && _termGeneration == 0)
+        ? null
+        : (semesterId: schoolTerm.id, generation: _termGeneration);
+    final termRefresh = termRequest == null
+        ? null
+        : ref.watch(schoolTimetableTermRefreshProvider(termRequest));
     final target = widget.widgetDate;
     if (target != null &&
         _openedWidgetRequest != target.request &&
@@ -143,6 +158,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
               onChanged: (id) => setState(() {
                 _semesterId = id;
                 _week = null;
+                _termGeneration = 0;
               }),
             ),
             const SizedBox(width: 8),
@@ -156,17 +172,30 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                     setState(() {
                       _semesterId = null;
                       _week = null;
+                      _termGeneration = 0;
                     });
                   case 'edit':
                     if (semester != null) {
                       editSemester(context, repository, semester);
                     }
                   case 'export':
-                    if (semester != null) {
+                    if (semester != null && data.value != null) {
                       _export(semester, data.value!.forSemester(semester.id));
                     }
                   case 'refresh':
                     ref.invalidate(refreshKey);
+                  case 'term':
+                    if (schoolTerm == null) break;
+                    if (termReady) {
+                      setState(() => _termGeneration++);
+                    } else {
+                      ref.invalidate(
+                        schoolTimetableTermRefreshProvider((
+                          semesterId: schoolTerm.id,
+                          generation: _termGeneration,
+                        )),
+                      );
+                    }
                   case 'settings':
                     Navigator.of(context, rootNavigator: true).push<void>(
                       MaterialPageRoute(
@@ -182,13 +211,19 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                   const PopupMenuItem(value: 'today', child: Text('回到本周')),
                 if (local)
                   const PopupMenuItem(value: 'edit', child: Text('编辑当前学期')),
-                if (sourceReady)
+                if (sourceReady && schoolTerm != null)
+                  PopupMenuItem(
+                    value: 'term',
+                    enabled: !(termRefresh?.isLoading ?? false),
+                    child: Text(termReady ? '重新读取此学期课表' : '重试读取此学期课表'),
+                  )
+                else if (sourceReady)
                   PopupMenuItem(
                     value: 'refresh',
                     enabled: !refresh.isLoading,
                     child: const Text('刷新教务课表'),
                   ),
-                if (semester != null)
+                if (semester != null && termReady)
                   const PopupMenuItem(
                     value: 'export',
                     child: Text('导出 ICS 日历'),
@@ -224,7 +259,9 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
         children: [
-          if (sourceReady && refresh.isLoading)
+          if (sourceReady &&
+              (refresh.isLoading ||
+                  (termReady && (termRefresh?.isLoading ?? false))))
             const LinearProgressIndicator(minHeight: 2),
           if (restoring || refresh.hasError || cache.hasError)
             Padding(
@@ -239,7 +276,24 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                 reconnect: const SchoolReconnectButton(),
               ),
             ),
-          if (semester != null && data.value != null)
+          if (schoolTerm != null &&
+              termReady &&
+              termRefresh != null &&
+              (termRefresh.isLoading || termRefresh.hasError))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
+              child: SchoolSyncStatus(
+                available: sourceReady,
+                refresh: termRefresh,
+                syncedAt: cache.value?.syncedAt,
+                label: '读取此学期课表',
+                restoring: restoring,
+                reconnect: const SchoolReconnectButton(),
+              ),
+            ),
+          if (schoolTerm != null && !termReady)
+            _termState(schoolTerm, termRefresh, sourceReady: sourceReady)
+          else if (semester != null && data.value != null)
             WeekTimetable(
               key: ValueKey((semester.id, semester.start, semester.weeks)),
               semester: semester,
@@ -302,6 +356,47 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       ref,
       calendarDate(date),
       showExams: showExams,
+    );
+  }
+
+  Widget _termState(
+    Semester semester,
+    AsyncValue<void>? request, {
+    required bool sourceReady,
+  }) {
+    if (!sourceReady) {
+      return StatePanel(
+        '「${semester.name}」的课表尚未缓存',
+        '连接教务后可读取该学期的课程安排。',
+        icon: Icons.cloud_off_outlined,
+      );
+    }
+    if (request?.hasError ?? false) {
+      return StatePanel(
+        '暂时无法读取此学期课表',
+        '教务未返回该学期的课程安排，可稍后重试。已缓存的学期不受影响。',
+        icon: Icons.error_outline,
+        action: OutlinedButton(
+          onPressed: () => ref.invalidate(
+            schoolTimetableTermRefreshProvider((
+              semesterId: semester.id,
+              generation: _termGeneration,
+            )),
+          ),
+          child: const Text('重试'),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        const LinearProgressIndicator(),
+        const SizedBox(height: 12),
+        StatePanel(
+          '正在读取「${semester.name}」的课表',
+          '从教务读取该学期的课程安排，读取完成后会自动显示。',
+          icon: Icons.history_edu_outlined,
+        ),
+      ],
     );
   }
 

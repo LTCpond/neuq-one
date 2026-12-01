@@ -35,10 +35,19 @@ final schoolDataSourceProvider = Provider<SchoolDataSource?>((ref) {
 bool isSchoolRecord(String id) => id.startsWith('school:');
 
 class SchoolCache<T> {
-  const SchoolCache(this.data, this.syncedAt, {this.revision});
+  const SchoolCache(
+    this.data,
+    this.syncedAt, {
+    this.revision,
+    this.fetchedSemesters = const {},
+  });
   final T data;
   final DateTime syncedAt;
   final String? revision;
+
+  /// School terms whose courses were read into this snapshot. Terms missing
+  /// from the set still have their catalog entry and can be read on demand.
+  final Set<String> fetchedSemesters;
 }
 
 final schoolTimetableCacheStreamProvider = StreamProvider.autoDispose
@@ -89,6 +98,20 @@ final schoolRefreshProvider = FutureProvider.autoDispose
       await repository.refresh(section, source);
     }, retry: (_, _) => null);
 
+typedef SchoolTimetableTermRequest = ({String semesterId, int generation});
+
+/// Reads one school term on demand. The catalog is refreshed together with the
+/// active term, so history stays available offline once a term was read.
+/// [SchoolTimetableTermRequest.generation] starts a new read for a cached term.
+final schoolTimetableTermRefreshProvider = FutureProvider.autoDispose
+    .family<void, SchoolTimetableTermRequest>((ref, request) async {
+      final source = ref.watch(schoolDataSourceProvider);
+      if (source == null) return;
+      await ref
+          .watch(schoolDataRepositoryProvider)
+          .refreshTimetableTerm(source, request.semesterId);
+    }, retry: (_, _) => null);
+
 final refreshSchoolDataProvider = Provider<void Function()>(
   (ref) => () {
     for (final section in SchoolDataSet.values) {
@@ -101,72 +124,72 @@ final schoolDataRepositoryProvider = Provider.autoDispose(
   (ref) => SchoolDataRepository(ref.watch(databaseProvider)),
 );
 
+typedef _TimetableSnapshot = ({
+  Timetable timetable,
+  Set<String> fetchedSemesters,
+  Map<String, Map<String, int>> colors,
+});
+
 class SchoolDataRepository {
   SchoolDataRepository(this._db);
   final AppDatabase _db;
   final _inFlight = <SchoolDataSet, Future<void>>{};
+  Future<void> _timetableQueue = Future.value();
 
   Future<void> refresh(SchoolDataSet section, SchoolDataSource source) =>
       _inFlight.putIfAbsent(
         section,
-        () => _refresh(section, source)
-            .onError<Object>((error, stack) {
-              diagnostics.record(
-                DiagnosticModule.academics,
-                DiagnosticStage.sync,
-                code: error is SchoolRequestFailure
-                    ? schoolFailureCode(error)
-                    : null,
-                error: error,
-              );
-              Error.throwWithStackTrace(error, stack);
-            })
-            .whenComplete(() {
+        () =>
+            _guard(
+              () => switch (section) {
+                SchoolDataSet.timetable => _enqueueTimetable(
+                  () async => _saveTimetable(await source.fetchTimetable()),
+                ),
+                _ => _refresh(section, source),
+              },
+            ).whenComplete(() {
               _inFlight.remove(section);
             }),
       );
+
+  /// Reads one school term without dropping the terms already cached. History
+  /// reads share the timetable queue so a concurrent refresh cannot lose them.
+  Future<void> refreshTimetableTerm(
+    SchoolDataSource source,
+    String semesterId,
+  ) => _guard(
+    () => _enqueueTimetable(
+      () async =>
+          _saveTimetable(await source.fetchTimetable(semesterId: semesterId)),
+    ),
+  );
+
+  Future<void> _guard(Future<void> Function() action) =>
+      action().onError<Object>((error, stack) {
+        diagnostics.record(
+          DiagnosticModule.academics,
+          DiagnosticStage.sync,
+          code: error is SchoolRequestFailure ? schoolFailureCode(error) : null,
+          error: error,
+        );
+        Error.throwWithStackTrace(error, stack);
+      });
+
+  Future<void> _enqueueTimetable(Future<void> Function() action) {
+    final previous = _timetableQueue;
+    final result = previous.then((_) => action());
+    _timetableQueue = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
 
   Future<void> _refresh(SchoolDataSet section, SchoolDataSource source) async {
     final Map<String, Object?> data;
     switch (section) {
       case SchoolDataSet.timetable:
-        final result = await source.fetchTimetable();
-        final terms = _terms(result.semesters);
-        _checkIds(result.courses.map((course) => course.id));
-        for (final course in result.courses) {
-          final term = terms[course.semesterId];
-          if (term == null ||
-              course.name.trim().isEmpty ||
-              course.weekday < 1 ||
-              course.weekday > 7 ||
-              course.colorIndex < 0 ||
-              periodAtStart(course.startMinute) == null ||
-              periodAtEnd(course.endMinute) == null ||
-              course.startMinute >= course.endMinute ||
-              course.weeks.isEmpty ||
-              course.weeks.toSet().length != course.weeks.length ||
-              course.weeks.any((week) => week < 1 || week > term.weeks) ||
-              !course.weeks.any(
-                (week) => term.includes(week, course.weekday),
-              )) {
-            throw const FormatException('教务课表包含无效的课程安排');
-          }
-        }
-        await _db.transaction(() async {
-          final previous = await (_db.select(
-            _db.schoolCacheRows,
-          )..where((row) => row.id.equals(section.name))).getSingleOrNull();
-          final existing = previous == null
-              ? null
-              : _readPreviousColors(previous.payload);
-          await _save(section, {
-            'semesters': result.semesters.map((term) => term.toJson()).toList(),
-            'courses': result.courses.map((course) => course.toJson()).toList(),
-            'colors': assignCourseColors(result, existing ?? const {}),
-            'revision': const Uuid().v4(),
-          });
-        });
-        return;
+        throw StateError('课表快照按学期单独写入');
       case SchoolDataSet.grades:
         final result = await source.fetchGrades();
         final terms = _terms(result.semesters);
@@ -202,6 +225,54 @@ class SchoolDataRepository {
     await _save(section, data);
   }
 
+  /// Merges a single verified term read into the cached snapshot. The school's
+  /// catalog and the terms that were already read stay available, while the
+  /// courses of [read]'s term are replaced by the fresh response.
+  Future<void> _saveTimetable(SchoolTermTimetable read) async {
+    final catalog = _terms(read.semesters);
+    final term = catalog[read.semester.id];
+    if (term == null) throw const FormatException('教务课表缺少所属学期');
+    _checkIds(read.courses.map((course) => course.id));
+    for (final course in read.courses) {
+      _checkCourse(course, term);
+    }
+    await _db.transaction(() async {
+      final previous =
+          await (_db.select(_db.schoolCacheRows)
+                ..where((row) => row.id.equals(SchoolDataSet.timetable.name)))
+              .getSingleOrNull();
+      final snapshot = previous == null
+          ? null
+          : _readTimetableSnapshot(previous.payload);
+      final terms = <String, Semester>{
+        for (final stored
+            in snapshot?.timetable.semesters ?? const <Semester>[])
+          stored.id: stored,
+        ...catalog,
+      };
+      final courses = <Course>[
+        for (final stored in snapshot?.timetable.courses ?? const <Course>[])
+          if (stored.semesterId != term.id) stored,
+        ...read.courses,
+      ]..sort(_compareCourses);
+      final merged = Timetable(
+        terms.values.toList()..sort((a, b) {
+          final byStart = b.start.compareTo(a.start);
+          return byStart == 0 ? a.name.compareTo(b.name) : byStart;
+        }),
+        courses,
+      );
+      final fetched = {...?snapshot?.fetchedSemesters, term.id};
+      await _save(SchoolDataSet.timetable, {
+        'semesters': merged.semesters.map((item) => item.toJson()).toList(),
+        'courses': merged.courses.map((item) => item.toJson()).toList(),
+        'fetched': fetched.toList()..sort(),
+        'colors': assignCourseColors(merged, snapshot?.colors ?? const {}),
+        'revision': const Uuid().v4(),
+      });
+    });
+  }
+
   Future<void> _save(SchoolDataSet section, Map<String, Object?> data) async {
     await _db
         .into(_db.schoolCacheRows)
@@ -216,15 +287,18 @@ class SchoolDataRepository {
 
   Stream<SchoolCache<Timetable>?> watchTimetable() {
     Timetable? previous;
+    Set<String>? previousFetched;
     String? previousKey;
     return _row(SchoolDataSet.timetable).map((row) {
       if (row == null) {
         previous = null;
+        previousFetched = null;
         previousKey = null;
         return null;
       }
       final data = jsonDecode(row.payload) as Map<String, dynamic>;
       final timetable = _readTimetable(data);
+      final fetched = _readFetched(data, timetable.semesters);
       final colored = withCourseColors(
         timetable,
         _readColors(data) ?? assignCourseColors(timetable),
@@ -232,26 +306,33 @@ class SchoolDataRepository {
       final key = jsonEncode([
         colored.semesters.map((term) => term.toJson()).toList(),
         colored.courses.map((course) => course.toJson()).toList(),
+        fetched.toList()..sort(),
       ]);
       if (previousKey != key) {
         previousKey = key;
+        previousFetched = fetched;
         previous = colored;
       }
       return SchoolCache(
         previous!,
         row.syncedAt.toUtc(),
         revision: data['revision'] as String?,
+        fetchedSemesters: previousFetched!,
       );
     });
   }
 
   static Timetable _readTimetable(Map<String, dynamic> data) => Timetable(
     _list(data, 'semesters', Semester.fromJson),
-    _list(data, 'courses', Course.fromJson)..sort((a, b) {
-      final byTime = a.startMinute.compareTo(b.startMinute);
-      return byTime == 0 ? a.id.compareTo(b.id) : byTime;
-    }),
+    _list(data, 'courses', Course.fromJson)..sort(_compareCourses),
   );
+
+  static int _compareCourses(Course a, Course b) {
+    final byWeekday = a.weekday.compareTo(b.weekday);
+    if (byWeekday != 0) return byWeekday;
+    final byTime = a.startMinute.compareTo(b.startMinute);
+    return byTime == 0 ? a.id.compareTo(b.id) : byTime;
+  }
 
   static Map<String, Map<String, int>>? _readColors(Map<String, dynamic> data) {
     final colors = data['colors'];
@@ -266,13 +347,46 @@ class SchoolDataRepository {
     };
   }
 
-  static Map<String, Map<String, int>>? _readPreviousColors(String payload) {
+  /// Snapshots written before per-term history only stored the one term they
+  /// read, so every listed term counts as fetched when the marker is absent.
+  static Set<String> _readFetched(
+    Map<String, dynamic> data,
+    List<Semester> semesters,
+  ) {
+    final fetched = data['fetched'];
+    if (fetched is! List) return {for (final term in semesters) term.id};
+    return {...fetched.whereType<String>()};
+  }
+
+  static _TimetableSnapshot? _readTimetableSnapshot(String payload) {
     try {
       final data = jsonDecode(payload) as Map<String, dynamic>;
-      return _readColors(data) ?? assignCourseColors(_readTimetable(data));
+      final timetable = _readTimetable(data);
+      return (
+        timetable: timetable,
+        fetchedSemesters: _readFetched(data, timetable.semesters),
+        colors: _readColors(data) ?? assignCourseColors(timetable),
+      );
     } on Object {
       // A valid refresh replaces an unreadable cache.
       return null;
+    }
+  }
+
+  static void _checkCourse(Course course, Semester term) {
+    if (course.semesterId != term.id ||
+        course.name.trim().isEmpty ||
+        course.weekday < 1 ||
+        course.weekday > 7 ||
+        course.colorIndex < 0 ||
+        periodAtStart(course.startMinute) == null ||
+        periodAtEnd(course.endMinute) == null ||
+        course.startMinute >= course.endMinute ||
+        course.weeks.isEmpty ||
+        course.weeks.toSet().length != course.weeks.length ||
+        course.weeks.any((week) => week < 1 || week > term.weeks) ||
+        !course.weeks.any((week) => term.includes(week, course.weekday))) {
+      throw const FormatException('教务课表包含无效的课程安排');
     }
   }
 

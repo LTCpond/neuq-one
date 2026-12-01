@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/auth/guest_mode.dart';
 import '../core/auth/school_auth.dart';
 import '../core/database/school_data.dart';
 import '../core/theme/app_theme.dart';
@@ -17,6 +18,7 @@ import '../features/services/presentation/school_policies_page.dart';
 import '../features/services/presentation/services_page.dart';
 import '../features/timetable/presentation/timetable_date.dart';
 import '../features/timetable/presentation/timetable_page.dart';
+import 'guest_locked_page.dart';
 import 'login_motion.dart';
 import 'login_page.dart';
 
@@ -26,31 +28,44 @@ const _timetablePath = '/timetable';
 const _gradesPath = '/grades';
 const _servicesPath = '/services';
 
-const _tabs = [
+const _tabs = <_Tab>[
   (path: _timetablePath, label: '课表', icon: 'timetable', page: TimetablePage()),
   (path: _gradesPath, label: '学业', icon: 'academic', page: AcademicPage()),
   (path: _servicesPath, label: '服务', icon: 'services', page: ServicesPage()),
   (path: '/profile', label: '我的', icon: 'profile', page: ProfilePage()),
 ];
 
+typedef _Tab = ({String path, String label, String icon, Widget page});
+
 final routerProvider = Provider<GoRouter>((ref) {
   final sessionSubject = schoolSessionProvider.select(
     (value) => value.asData?.value?.subject,
   );
+  final guestMode = guestModeProvider.select((value) => value.value);
   final rootNavigator = GlobalKey<NavigatorState>();
   final rootUpdates = AppUpdateRouteObserver();
   final branchUpdates = [for (final _ in _tabs) AppUpdateRouteObserver()];
+  final restoredSubject = ref.read(sessionSubject);
+  final guestStart =
+      (restoredSubject == null || restoredSubject.trim().isEmpty) &&
+      (ref.read(guestModeProvider).value ?? false);
   final router = GoRouter(
     navigatorKey: rootNavigator,
     observers: [rootUpdates],
-    initialLocation: _timetablePath,
+    // A guest start opens campus services first; a signed-in start keeps the
+    // timetable as the entry tab.
+    initialLocation: guestStart ? _servicesPath : _timetablePath,
     redirect: (context, state) {
       final subject = ref.read(sessionSubject);
+      final guest = ref.read(guestModeProvider).value ?? false;
+      final authenticated = subject != null && subject.trim().isNotEmpty;
       final onLogin = state.matchedLocation == '/login';
-      if (subject == null || subject.trim().isEmpty) {
-        return onLogin ? null : '/login';
-      }
-      return onLogin ? _timetablePath : null;
+      if (authenticated) return onLogin ? _timetablePath : null;
+      // Guest mode is an explicit, persisted access state that is independent
+      // of school authentication. It opens campus services first and keeps
+      // account-only tabs behind a login notice.
+      if (guest) return onLogin ? _servicesPath : null;
+      return onLogin ? null : '/login';
     },
     routes: [
       GoRoute(
@@ -77,53 +92,18 @@ final routerProvider = Provider<GoRouter>((ref) {
                 GoRoute(
                   path: tab.path,
                   builder: (context, state) {
-                    final request = state.uri.queryParameters['widget'];
-                    final dateText = state.uri.queryParameters['date'];
-                    final date = dateText == null
-                        ? null
-                        : DateTime.tryParse(dateText);
-                    if (tab.path == _gradesPath &&
-                        state.uri.queryParameters['section'] == 'exams') {
-                      final exam = state.uri.queryParameters['exam'];
-                      return AcademicPage(
-                        examRequest: request ?? '',
-                        examTarget:
-                            request != null &&
-                                exam != null &&
-                                exam.isNotEmpty &&
-                                exam.length <= 512
-                            ? (
-                                id: exam,
-                                request: request,
-                                date: date,
-                                conflictOnly:
-                                    state.uri.queryParameters['conflict'] ==
-                                    '1',
-                              )
-                            : null,
-                        addExam:
-                            request != null &&
-                            state.uri.queryParameters['add'] == '1',
-                      );
-                    }
-                    if (tab.path == _timetablePath &&
-                        date != null &&
-                        request != null) {
-                      return TimetablePage(
-                        widgetDate: (date: date, request: request),
-                      );
-                    }
-                    final course = state.uri.queryParameters['course'];
-                    if (tab.path == _timetablePath &&
-                        course != null &&
-                        course.isNotEmpty &&
-                        course.length <= 512 &&
-                        request != null) {
-                      return TimetablePage(
-                        widgetCourse: (id: course, request: request),
-                      );
-                    }
-                    return tab.page;
+                    final page = _tabPage(state, tab);
+                    return switch (tab.path) {
+                      _timetablePath => SignedInGate(
+                        section: GuestSection.timetable,
+                        child: page,
+                      ),
+                      _gradesPath => SignedInGate(
+                        section: GuestSection.academic,
+                        child: page,
+                      ),
+                      _ => page,
+                    };
                   },
                   routes: [
                     if (tab.path == _gradesPath)
@@ -176,6 +156,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       router.refresh();
     }
   });
+  ref.listen(guestMode, (previous, next) {
+    if (previous != next) router.refresh();
+  });
   ref.onDispose(() {
     router.dispose();
     rootUpdates.dispose();
@@ -185,6 +168,44 @@ final routerProvider = Provider<GoRouter>((ref) {
   });
   return router;
 });
+
+Widget _tabPage(GoRouterState state, _Tab tab) {
+  final request = state.uri.queryParameters['widget'];
+  final dateText = state.uri.queryParameters['date'];
+  final date = dateText == null ? null : DateTime.tryParse(dateText);
+  if (tab.path == _gradesPath &&
+      state.uri.queryParameters['section'] == 'exams') {
+    final exam = state.uri.queryParameters['exam'];
+    return AcademicPage(
+      examRequest: request ?? '',
+      examTarget:
+          request != null &&
+              exam != null &&
+              exam.isNotEmpty &&
+              exam.length <= 512
+          ? (
+              id: exam,
+              request: request,
+              date: date,
+              conflictOnly: state.uri.queryParameters['conflict'] == '1',
+            )
+          : null,
+      addExam: request != null && state.uri.queryParameters['add'] == '1',
+    );
+  }
+  if (tab.path == _timetablePath && date != null && request != null) {
+    return TimetablePage(widgetDate: (date: date, request: request));
+  }
+  final course = state.uri.queryParameters['course'];
+  if (tab.path == _timetablePath &&
+      course != null &&
+      course.isNotEmpty &&
+      course.length <= 512 &&
+      request != null) {
+    return TimetablePage(widgetCourse: (id: course, request: request));
+  }
+  return tab.page;
+}
 
 class _EntryPage extends MaterialPage<void> {
   _EntryPage(GoRouterState state, Widget child, {this.isLogin = false})

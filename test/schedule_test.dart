@@ -309,6 +309,10 @@ void main() {
       before.courses.map((course) => course.colorIndex).toSet(),
       hasLength(2),
     );
+    // Snapshots without the marker already contained every listed term.
+    expect((await repository.watchTimetable().first)!.fetchedSemesters, {
+      _term.id,
+    });
     final exam = _exam('考试', 540, 550);
     final shifted = Timetable(
       [_term],
@@ -333,6 +337,72 @@ void main() {
       ScheduleConflicts(ScheduleEvents(CourseSchedule(retained), [exam])).pairs,
       hasLength(1),
     );
+  });
+
+  test('按学期读取的历史课表与已缓存学期合并，失败保留旧快照', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final history = Semester(
+      id: 'school:history',
+      name: '2024-2025 秋季学期',
+      start: DateTime.utc(2024, 9, 2),
+      weeks: 18,
+    );
+    final activeCourse = _course('当前课程');
+    final historyCourse = Course(
+      id: 'school:history-course',
+      semesterId: history.id,
+      name: '历史课程',
+      teacher: '测试老师',
+      room: '测试教室',
+      weekday: 2,
+      startMinute: 480,
+      endMinute: 575,
+      weeks: const [2, 4],
+      colorIndex: 0,
+    );
+    final source = _TermSource(
+      [_term, history],
+      {
+        _term.id: [activeCourse],
+        history.id: [historyCourse],
+      },
+      active: _term.id,
+    );
+    final repository = SchoolDataRepository(db);
+    await repository.refresh(SchoolDataSet.timetable, source);
+    final activeOnly = (await repository.watchTimetable().first)!;
+    expect(activeOnly.data.semesters.map((term) => term.id), [
+      _term.id,
+      history.id,
+    ]);
+    expect(activeOnly.data.courses.map((course) => course.id), [
+      activeCourse.id,
+    ]);
+    expect(activeOnly.fetchedSemesters, {_term.id});
+
+    await repository.refreshTimetableTerm(source, history.id);
+    final merged = (await repository.watchTimetable().first)!;
+    expect(merged.data.courses.map((course) => course.id).toSet(), {
+      activeCourse.id,
+      historyCourse.id,
+    });
+    expect(merged.fetchedSemesters, {_term.id, history.id});
+    expect(
+      merged.data.courses
+          .firstWhere((course) => course.id == activeCourse.id)
+          .colorIndex,
+      activeOnly.data.courses.single.colorIndex,
+    );
+
+    source.fail = true;
+    await expectLater(
+      repository.refreshTimetableTerm(source, history.id),
+      throwsFormatException,
+    );
+    final retained = (await repository.watchTimetable().first)!;
+    expect(retained.data.courses, hasLength(2));
+    expect(retained.fetchedSemesters, {_term.id, history.id});
   });
 
   test('通知只记录有效更新引入的冲突，支持重启、解除、拒绝权限和关闭设置', () {
@@ -389,8 +459,47 @@ class _Source implements SchoolDataSource {
   final Timetable? timetable;
 
   @override
-  Future<Timetable> fetchTimetable() async =>
-      timetable ?? (throw const FormatException('测试读取失败'));
+  Future<SchoolTermTimetable> fetchTimetable({String? semesterId}) async {
+    final data = timetable ?? (throw const FormatException('测试读取失败'));
+    final term = semesterId == null
+        ? data.semesters.first
+        : data.semesters.firstWhere((term) => term.id == semesterId);
+    return SchoolTermTimetable(
+      semesters: data.semesters,
+      semester: term,
+      courses: [
+        for (final course in data.courses)
+          if (course.semesterId == term.id) course,
+      ],
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TermSource implements SchoolDataSource {
+  _TermSource(this.catalog, this.bySemester, {required this.active});
+
+  final List<Semester> catalog;
+  final Map<String, List<Course>> bySemester;
+  final String active;
+  bool fail = false;
+
+  @override
+  Future<SchoolTermTimetable> fetchTimetable({String? semesterId}) async {
+    if (fail) throw const FormatException('测试读取失败');
+    final id = semesterId ?? active;
+    final term = catalog.firstWhere(
+      (term) => term.id == id,
+      orElse: () => throw const FormatException('未知学期'),
+    );
+    return SchoolTermTimetable(
+      semesters: catalog,
+      semester: term,
+      courses: bySemester[id] ?? const [],
+    );
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
