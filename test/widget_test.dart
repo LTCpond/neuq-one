@@ -1559,6 +1559,52 @@ void main() {
     },
   );
 
+  final localOnlyTerm = Semester(
+    id: 'local:only',
+    name: '本地课程学期',
+    start: mondayOf(DateTime.utc(2026, 11, 23)),
+    weeks: 18,
+  );
+  final unfetchedSchoolTerm = Semester(
+    id: 'school:unfetched',
+    name: '未读取教务学期',
+    start: localOnlyTerm.start.add(const Duration(days: 7)),
+    weeks: 18,
+  );
+  final localCourseInSchoolTerm = Course(
+    id: 'local:school-term-course',
+    groupId: 'local:school-term-course',
+    semesterId: unfetchedSchoolTerm.id,
+    name: '本地学期课程',
+    teacher: '本地教师',
+    room: '本地教室',
+    weekday: DateTime.monday,
+    startMinute: neuqPeriods.first.start,
+    endMinute: neuqPeriods[1].end,
+    weeks: const [1],
+    colorIndex: 2,
+  );
+  _appTest(
+    'local courses stay visible when a school term has not been fetched',
+    (tester) async {
+      await _tab(tester, '课表');
+      expect(
+        find.byKey(const ValueKey('timetable-course-local:school-term-course')),
+        findsOneWidget,
+      );
+      expect(find.text('此学期的教务课程尚未读取'), findsOneWidget);
+    },
+    initialTimetable: Timetable([localOnlyTerm], [localCourseInSchoolTerm]),
+    schoolTimetable: SchoolCache(
+      Timetable([unfetchedSchoolTerm], const []),
+      DateTime.utc(2026, 12, 1),
+    ),
+    schoolDataSource: const _WidgetSchoolSource(),
+    onRefresh: (_) {},
+    onTermRefresh: (ref, request) async {},
+    timetableClock: () => unfetchedSchoolTerm.start,
+  );
+
   _appTest(
     'services display the saved campus card balance and open the card route',
     (tester) async {

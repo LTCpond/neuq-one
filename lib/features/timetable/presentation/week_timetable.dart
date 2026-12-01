@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/time/neuq_periods.dart';
+import '../domain/course_colors.dart';
 import '../domain/schedule.dart';
 import '../domain/schedule_grid.dart';
 import '../domain/timetable.dart';
@@ -838,7 +839,7 @@ class _CourseBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (surface, text) = courseBlockColors(context, course.colorIndex);
+    final (surface, text) = courseBlockColorsOf(context, courseColorOf(course));
     final details = [
       course.name,
       course.time,

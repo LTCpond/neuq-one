@@ -6,6 +6,7 @@ import 'package:neuq_one/core/time/neuq_periods.dart';
 import 'package:neuq_one/features/desktop_widgets/data/desktop_widget_bridge.dart';
 import 'package:neuq_one/features/desktop_widgets/presentation/desktop_widgets_page.dart';
 import 'package:neuq_one/features/exams/domain/exam.dart';
+import 'package:neuq_one/features/timetable/domain/course_colors.dart';
 import 'package:neuq_one/features/timetable/domain/course_period_span.dart';
 import 'package:neuq_one/features/timetable/domain/schedule.dart';
 import 'package:neuq_one/features/timetable/domain/timetable.dart';
@@ -64,6 +65,19 @@ void main() {
       semester.weekFor(campusDateAt(DateTime.utc(2026, 9, 1, 15))),
       isNull,
     );
+  });
+
+  test('自定义颜色与多时段课程同步到桌面快照', () {
+    final custom = course().withCourseColorValue(0, 0xFF123456);
+    final table = Timetable([semester], [custom]);
+    final encoded = widgetTimetableData(table);
+    final term = (encoded['terms']! as List).single as Map;
+    final item = (term['courses']! as List).single as Map;
+    expect(item['colors'], [
+      for (final theme in [Brightness.light, Brightness.dark])
+        for (final color in courseColorPalette(theme, courseColorOf(custom)))
+          color.toARGB32(),
+    ]);
   });
 
   test('考试快照保留原始时间点，组件可以按北京时间计算', () {

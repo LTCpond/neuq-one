@@ -8,6 +8,7 @@ import '../../exams/domain/exam.dart';
 import '../../exams/presentation/exam_editor.dart';
 import '../data/local_timetable.dart';
 import '../data/schedule_providers.dart';
+import '../domain/course_colors.dart';
 import '../domain/schedule.dart';
 import 'course_details.dart';
 import 'timetable_palette.dart';
@@ -94,12 +95,16 @@ Future<void> _openCourse(
   BuildContext context,
   WidgetRef ref,
   ScheduleEvent event,
-) => showCourseDetails(
-  context,
-  ref.read(timetableRepositoryProvider),
-  event.semester!,
-  event.course!,
-);
+) {
+  final repository = ref.read(timetableRepositoryProvider);
+  return showCourseDetails(
+    context,
+    repository,
+    event.semester!,
+    event.course!,
+    localRepository: localCourseStoreOf(repository),
+  );
+}
 
 Future<ScheduleEvent?> _showScheduleSheet(
   BuildContext context, {
@@ -167,7 +172,7 @@ class _ScheduleTile extends StatelessWidget {
     );
     final (background, foreground) = exam != null
         ? (palette.background, palette.text)
-        : courseBlockColors(context, event.colorIndex!);
+        : courseBlockColorsOf(context, courseColorOf(event.course!));
     final details = [
       '${shortDate(event.date)} ${event.timeLabel}',
       event.room,

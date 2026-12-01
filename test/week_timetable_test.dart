@@ -37,6 +37,7 @@ Widget _app({
   DateTime? today,
   DateTime? now,
   Brightness brightness = Brightness.light,
+  Timetable? timetable,
 }) => MaterialApp(
   theme: appTheme(brightness),
   home: Scaffold(
@@ -44,7 +45,7 @@ Widget _app({
       semester: _term,
       week: 1,
       today: today ?? _date(30),
-      timetable: Timetable([_term], const []),
+      timetable: timetable ?? Timetable([_term], const []),
       onWeekChanged: (_) {},
       onCourse: (_) {},
       onDate: (_) {},
@@ -61,6 +62,40 @@ Color _markerColor(WidgetTester tester, int dayOffset) {
 }
 
 void main() {
+  testWidgets('overlapping courses keep both blocks visible', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Course block(String id, String name) => Course(
+      id: id,
+      semesterId: _term.id,
+      name: name,
+      teacher: '',
+      room: '',
+      weekday: DateTime.monday,
+      startMinute: 480,
+      endMinute: 525,
+      weeks: const [1],
+      colorIndex: 0,
+    );
+    final timetable = Timetable(
+      [_term],
+      [block('overlap-a', '重叠课程甲'), block('overlap-b', '重叠课程乙')],
+    );
+
+    await tester.pumpWidget(_app(schedule: null, timetable: timetable));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('timetable-course-overlap-a')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('timetable-course-overlap-b')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('dates without exams keep the marker slot and stay aligned', (
     tester,
   ) async {

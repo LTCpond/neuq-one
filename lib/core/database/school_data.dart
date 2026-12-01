@@ -128,6 +128,7 @@ typedef _TimetableSnapshot = ({
   Timetable timetable,
   Set<String> fetchedSemesters,
   Map<String, Map<String, int>> colors,
+  Map<String, Set<String>> manualColors,
 });
 
 class SchoolDataRepository {
@@ -268,9 +269,115 @@ class SchoolDataRepository {
         'courses': merged.courses.map((item) => item.toJson()).toList(),
         'fetched': fetched.toList()..sort(),
         'colors': assignCourseColors(merged, snapshot?.colors ?? const {}),
+        'manual': _encodeManualColors(snapshot?.manualColors ?? const {}),
         'revision': const Uuid().v4(),
       });
     });
+  }
+
+  /// Persists one subject color separately from the school response. Passing
+  /// null removes the override so automatic assignment is used again. The
+  /// cached sync timestamp and revision are intentionally kept: changing a
+  /// color is a local preference, not a new school read.
+  Future<void> setTimetableCourseColor({
+    required String semesterId,
+    required String subjectKey,
+    required CourseColor? color,
+    Iterable<String> courseIds = const [],
+  }) => _guard(
+    () => _db.transaction(() async {
+      final row =
+          await (_db.select(_db.schoolCacheRows)
+                ..where((row) => row.id.equals(SchoolDataSet.timetable.name)))
+              .getSingleOrNull();
+      if (row == null) throw const FormatException('课表尚未缓存');
+      final data = jsonDecode(row.payload) as Map<String, dynamic>;
+      final timetable = _readTimetable(data);
+      final term = timetable.semesters
+          .where((term) => term.id == semesterId)
+          .firstOrNull;
+      if (term == null) throw const FormatException('找不到课程所属学期');
+      final group = timetable.courses
+          .where(
+            (course) =>
+                course.semesterId == semesterId &&
+                courseColorKey(course) == subjectKey,
+          )
+          .toList();
+      if (group.isEmpty) {
+        throw const FormatException('找不到需要修改颜色的教务课程');
+      }
+      final ids = {...courseIds, for (final course in group) course.id};
+      final colors = assignCourseColors(
+        timetable,
+        _readColors(data) ?? const {},
+      );
+      final manual = _readManualColors(data);
+      final termColors = colors.putIfAbsent(semesterId, () => {});
+      final termManual = manual.putIfAbsent(semesterId, () => <String>{});
+      if (color == null) {
+        termColors.remove(subjectKey);
+        termManual.remove(subjectKey);
+        for (final id in ids) {
+          termColors.remove(stableCourseColorKey(id));
+          termManual.remove(stableCourseColorKey(id));
+        }
+      } else {
+        final encoded = encodeCourseColor(color);
+        termColors[subjectKey] = encoded;
+        termManual.add(subjectKey);
+        for (final id in ids) {
+          final stable = stableCourseColorKey(id);
+          termColors[stable] = encoded;
+          termManual.add(stable);
+        }
+      }
+      data['colors'] = colors;
+      data['manual'] = _encodeManualColors(manual);
+      await (_db.update(
+        _db.schoolCacheRows,
+      )..where((row) => row.id.equals(SchoolDataSet.timetable.name))).write(
+        SchoolCacheRow(
+          id: SchoolDataSet.timetable.name,
+          payload: jsonEncode(data),
+          syncedAt: row.syncedAt,
+        ),
+      );
+    }),
+  );
+
+  /// Whether the user explicitly chose the color of a school subject. Courses
+  /// using the automatic assignment are not present in this set, so the color
+  /// picker can offer "restore automatic" without pinning an auto result.
+  Future<bool> timetableCourseColorIsManual({
+    required String semesterId,
+    required String subjectKey,
+    Iterable<String> courseIds = const [],
+  }) async {
+    final row =
+        await (_db.select(_db.schoolCacheRows)
+              ..where((row) => row.id.equals(SchoolDataSet.timetable.name)))
+            .getSingleOrNull();
+    if (row == null) return false;
+    try {
+      final data = jsonDecode(row.payload) as Map<String, dynamic>;
+      final timetable = _readTimetable(data);
+      final group = timetable.courses
+          .where(
+            (course) =>
+                course.semesterId == semesterId &&
+                courseColorKey(course) == subjectKey,
+          )
+          .map((course) => course.id);
+      final keys = {
+        subjectKey,
+        for (final id in {...courseIds, ...group}) stableCourseColorKey(id),
+      };
+      final manual = _readManualColors(data)[semesterId] ?? const <String>{};
+      return keys.any(manual.contains);
+    } on Object {
+      return false;
+    }
   }
 
   Future<void> _save(SchoolDataSet section, Map<String, Object?> data) async {
@@ -301,7 +408,7 @@ class SchoolDataRepository {
       final fetched = _readFetched(data, timetable.semesters);
       final colored = withCourseColors(
         timetable,
-        _readColors(data) ?? assignCourseColors(timetable),
+        assignCourseColors(timetable, _readColors(data) ?? const {}),
       );
       final key = jsonEncode([
         colored.semesters.map((term) => term.toJson()).toList(),
@@ -347,6 +454,26 @@ class SchoolDataRepository {
     };
   }
 
+  static Map<String, Set<String>> _readManualColors(Map<String, dynamic> data) {
+    final manual = data['manual'];
+    if (manual is! Map<String, dynamic>) return {};
+    return {
+      for (final term in manual.entries)
+        if (term.value is List)
+          term.key: {
+            for (final key in term.value as List)
+              if (key is String && key.isNotEmpty) key,
+          },
+    };
+  }
+
+  static Map<String, List<String>> _encodeManualColors(
+    Map<String, Set<String>> manual,
+  ) => {
+    for (final term in manual.entries)
+      if (term.value.isNotEmpty) term.key: term.value.toList()..sort(),
+  };
+
   /// Snapshots written before per-term history only stored the one term they
   /// read, so every listed term counts as fetched when the marker is absent.
   static Set<String> _readFetched(
@@ -366,6 +493,7 @@ class SchoolDataRepository {
         timetable: timetable,
         fetchedSemesters: _readFetched(data, timetable.semesters),
         colors: _readColors(data) ?? assignCourseColors(timetable),
+        manualColors: _readManualColors(data),
       );
     } on Object {
       // A valid refresh replaces an unreadable cache.
@@ -379,6 +507,7 @@ class SchoolDataRepository {
         course.weekday < 1 ||
         course.weekday > 7 ||
         course.colorIndex < 0 ||
+        course.colorIndex >= courseColorCount ||
         periodAtStart(course.startMinute) == null ||
         periodAtEnd(course.endMinute) == null ||
         course.startMinute >= course.endMinute ||

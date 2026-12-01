@@ -16,6 +16,7 @@ import '../../exams/data/local_exams.dart';
 import '../../exams/domain/exam.dart';
 import '../../timetable/data/local_timetable.dart';
 import '../../timetable/data/schedule_providers.dart';
+import '../../timetable/domain/course_colors.dart';
 import '../../timetable/domain/course_period_span.dart';
 import '../../timetable/domain/schedule.dart';
 import '../../timetable/domain/schedule_grid.dart';
@@ -58,7 +59,7 @@ final _widgetFeedProvider = Provider<_WidgetFeed>((ref) {
     );
   }
 
-  final local = ref.watch(timetableProvider).value;
+  final local = ref.watch(visibleTimetableProvider);
   final school = ref.watch(schoolTimetableCacheProvider);
   final exams = ref.watch(examsProvider).value;
   final showExams = ref.watch(
@@ -67,11 +68,11 @@ final _widgetFeedProvider = Provider<_WidgetFeed>((ref) {
   final schedule = ref.watch(scheduleEventsProvider);
   final conflicts = ref.watch(scheduleConflictsProvider);
   final sections = <String, String>{};
-  if (school.hasValue && (local != null || school.value != null)) {
-    final timetable = mergeTimetable(
-      local ?? const Timetable([], []),
-      school.value?.data,
-    );
+  final timetable = local.value;
+  if (timetable != null &&
+      (school.hasValue ||
+          timetable.semesters.isNotEmpty ||
+          timetable.courses.isNotEmpty)) {
     sections['timetable'] = jsonEncode(
       widgetTimetableData(
         timetable,
@@ -199,7 +200,10 @@ Map<String, Object?> _widgetCourseData(Course course, Semester term) {
     ],
     'colors': [
       for (final brightness in [Brightness.light, Brightness.dark])
-        for (final color in coursePaletteColors(brightness, course.colorIndex))
+        for (final color in courseColorPalette(
+          brightness,
+          courseColorOf(course),
+        ))
           color.toARGB32(),
     ],
   };

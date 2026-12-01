@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/course_colors.dart';
+
 const _lightCourseColors = [
   (Color(0xFFB6CDFF), Color(0xFF204696)),
   (Color(0xFFDDC6FA), Color(0xFF69419F)),
@@ -64,6 +66,74 @@ List<Color> coursePaletteColors(Brightness brightness, int index) {
   final palette = _palette(brightness);
   final (background, foreground) = palette[index % palette.length];
   return [background, foreground];
+}
+
+const _darkCustomSurface = Color(0xFF151C28);
+const _lightCourseInk = Color(0xFF121722);
+const _darkCourseInk = Color(0xFFF8FAFF);
+
+double _contrast(Color a, Color b) {
+  final first = a.computeLuminance();
+  final second = b.computeLuminance();
+  return first >= second
+      ? (first + .05) / (second + .05)
+      : (second + .05) / (first + .05);
+}
+
+Color _readableCourseText(Color background) =>
+    _contrast(background, _darkCourseInk) >=
+        _contrast(background, _lightCourseInk)
+    ? _darkCourseInk
+    : _lightCourseInk;
+
+/// Custom colors are persisted exactly as picked but rendered as a soft block
+/// in light mode and a deeper block in dark mode. The text color is chosen by
+/// contrast so course names stay readable in both themes.
+(Color, Color) customCourseBlockColors(Color color, Brightness brightness) {
+  final opaque = color.withValues(alpha: 1);
+  if (brightness == Brightness.dark) {
+    // Keep custom blocks dark in the dark theme. Bright picks are blended less
+    // so the block luminance stays low enough for light text to reach the
+    // 4.5:1 contrast ratio.
+    var alpha = .34;
+    var background = Color.alphaBlend(
+      opaque.withValues(alpha: alpha),
+      _darkCustomSurface,
+    );
+    while (background.computeLuminance() > .15 && alpha > .03) {
+      alpha -= .03;
+      background = Color.alphaBlend(
+        opaque.withValues(alpha: alpha),
+        _darkCustomSurface,
+      );
+    }
+    return (background, _readableCourseText(background));
+  }
+  final background = Color.alphaBlend(
+    opaque.withValues(alpha: .30),
+    Colors.white,
+  );
+  return (background, _readableCourseText(background));
+}
+
+List<Color> courseColorPalette(Brightness brightness, CourseColor color) {
+  final custom = color.argb;
+  if (custom != null) {
+    final (background, foreground) = customCourseBlockColors(
+      Color(custom),
+      brightness,
+    );
+    return [background, foreground];
+  }
+  return coursePaletteColors(brightness, color.presetIndex ?? 0);
+}
+
+(Color, Color) courseBlockColorsOf(BuildContext context, CourseColor color) {
+  final custom = color.argb;
+  if (custom != null) {
+    return customCourseBlockColors(Color(custom), Theme.of(context).brightness);
+  }
+  return courseBlockColors(context, color.presetIndex ?? 0);
 }
 
 (Color, Color) courseBlockColors(BuildContext context, int index) {

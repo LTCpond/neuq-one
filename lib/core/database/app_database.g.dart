@@ -322,6 +322,17 @@ class $CourseRowsTable extends CourseRows
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _groupIdMeta = const VerificationMeta(
+    'groupId',
+  );
+  @override
+  late final GeneratedColumn<String> groupId = GeneratedColumn<String>(
+    'group_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
   static const VerificationMeta _semesterIdMeta = const VerificationMeta(
     'semesterId',
   );
@@ -332,9 +343,6 @@ class $CourseRowsTable extends CourseRows
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES semester_rows (id)',
-    ),
   );
   static const VerificationMeta _nameMeta = const VerificationMeta('name');
   @override
@@ -418,9 +426,33 @@ class $CourseRowsTable extends CourseRows
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _customColorMeta = const VerificationMeta(
+    'customColor',
+  );
+  @override
+  late final GeneratedColumn<int> customColor = GeneratedColumn<int>(
+    'custom_color',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
+    groupId,
     semesterId,
     name,
     teacher,
@@ -430,6 +462,8 @@ class $CourseRowsTable extends CourseRows
     endMinute,
     weeks,
     colorIndex,
+    customColor,
+    sortOrder,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -447,6 +481,14 @@ class $CourseRowsTable extends CourseRows
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
+    }
+    if (data.containsKey('group_id')) {
+      context.handle(
+        _groupIdMeta,
+        groupId.isAcceptableOrUnknown(data['group_id']!, _groupIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_groupIdMeta);
     }
     if (data.containsKey('semester_id')) {
       context.handle(
@@ -523,6 +565,21 @@ class $CourseRowsTable extends CourseRows
     } else if (isInserting) {
       context.missing(_colorIndexMeta);
     }
+    if (data.containsKey('custom_color')) {
+      context.handle(
+        _customColorMeta,
+        customColor.isAcceptableOrUnknown(
+          data['custom_color']!,
+          _customColorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
     return context;
   }
 
@@ -535,6 +592,10 @@ class $CourseRowsTable extends CourseRows
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}id'],
+      )!,
+      groupId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}group_id'],
       )!,
       semesterId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -572,6 +633,14 @@ class $CourseRowsTable extends CourseRows
         DriftSqlType.int,
         data['${effectivePrefix}color_index'],
       )!,
+      customColor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}custom_color'],
+      ),
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
     );
   }
 
@@ -583,6 +652,7 @@ class $CourseRowsTable extends CourseRows
 
 class CourseRow extends DataClass implements Insertable<CourseRow> {
   final String id;
+  final String groupId;
   final String semesterId;
   final String name;
   final String teacher;
@@ -592,8 +662,11 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
   final int endMinute;
   final String weeks;
   final int colorIndex;
+  final int? customColor;
+  final int sortOrder;
   const CourseRow({
     required this.id,
+    required this.groupId,
     required this.semesterId,
     required this.name,
     required this.teacher,
@@ -603,11 +676,14 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
     required this.endMinute,
     required this.weeks,
     required this.colorIndex,
+    this.customColor,
+    required this.sortOrder,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
+    map['group_id'] = Variable<String>(groupId);
     map['semester_id'] = Variable<String>(semesterId);
     map['name'] = Variable<String>(name);
     map['teacher'] = Variable<String>(teacher);
@@ -617,12 +693,17 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
     map['end_minute'] = Variable<int>(endMinute);
     map['weeks'] = Variable<String>(weeks);
     map['color_index'] = Variable<int>(colorIndex);
+    if (!nullToAbsent || customColor != null) {
+      map['custom_color'] = Variable<int>(customColor);
+    }
+    map['sort_order'] = Variable<int>(sortOrder);
     return map;
   }
 
   CourseRowsCompanion toCompanion(bool nullToAbsent) {
     return CourseRowsCompanion(
       id: Value(id),
+      groupId: Value(groupId),
       semesterId: Value(semesterId),
       name: Value(name),
       teacher: Value(teacher),
@@ -632,6 +713,10 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
       endMinute: Value(endMinute),
       weeks: Value(weeks),
       colorIndex: Value(colorIndex),
+      customColor: customColor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(customColor),
+      sortOrder: Value(sortOrder),
     );
   }
 
@@ -642,6 +727,7 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return CourseRow(
       id: serializer.fromJson<String>(json['id']),
+      groupId: serializer.fromJson<String>(json['groupId']),
       semesterId: serializer.fromJson<String>(json['semesterId']),
       name: serializer.fromJson<String>(json['name']),
       teacher: serializer.fromJson<String>(json['teacher']),
@@ -651,6 +737,8 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
       endMinute: serializer.fromJson<int>(json['endMinute']),
       weeks: serializer.fromJson<String>(json['weeks']),
       colorIndex: serializer.fromJson<int>(json['colorIndex']),
+      customColor: serializer.fromJson<int?>(json['customColor']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
     );
   }
   @override
@@ -658,6 +746,7 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
+      'groupId': serializer.toJson<String>(groupId),
       'semesterId': serializer.toJson<String>(semesterId),
       'name': serializer.toJson<String>(name),
       'teacher': serializer.toJson<String>(teacher),
@@ -667,11 +756,14 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
       'endMinute': serializer.toJson<int>(endMinute),
       'weeks': serializer.toJson<String>(weeks),
       'colorIndex': serializer.toJson<int>(colorIndex),
+      'customColor': serializer.toJson<int?>(customColor),
+      'sortOrder': serializer.toJson<int>(sortOrder),
     };
   }
 
   CourseRow copyWith({
     String? id,
+    String? groupId,
     String? semesterId,
     String? name,
     String? teacher,
@@ -681,8 +773,11 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
     int? endMinute,
     String? weeks,
     int? colorIndex,
+    Value<int?> customColor = const Value.absent(),
+    int? sortOrder,
   }) => CourseRow(
     id: id ?? this.id,
+    groupId: groupId ?? this.groupId,
     semesterId: semesterId ?? this.semesterId,
     name: name ?? this.name,
     teacher: teacher ?? this.teacher,
@@ -692,10 +787,13 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
     endMinute: endMinute ?? this.endMinute,
     weeks: weeks ?? this.weeks,
     colorIndex: colorIndex ?? this.colorIndex,
+    customColor: customColor.present ? customColor.value : this.customColor,
+    sortOrder: sortOrder ?? this.sortOrder,
   );
   CourseRow copyWithCompanion(CourseRowsCompanion data) {
     return CourseRow(
       id: data.id.present ? data.id.value : this.id,
+      groupId: data.groupId.present ? data.groupId.value : this.groupId,
       semesterId: data.semesterId.present
           ? data.semesterId.value
           : this.semesterId,
@@ -711,6 +809,10 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
       colorIndex: data.colorIndex.present
           ? data.colorIndex.value
           : this.colorIndex,
+      customColor: data.customColor.present
+          ? data.customColor.value
+          : this.customColor,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
     );
   }
 
@@ -718,6 +820,7 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
   String toString() {
     return (StringBuffer('CourseRow(')
           ..write('id: $id, ')
+          ..write('groupId: $groupId, ')
           ..write('semesterId: $semesterId, ')
           ..write('name: $name, ')
           ..write('teacher: $teacher, ')
@@ -726,7 +829,9 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
           ..write('startMinute: $startMinute, ')
           ..write('endMinute: $endMinute, ')
           ..write('weeks: $weeks, ')
-          ..write('colorIndex: $colorIndex')
+          ..write('colorIndex: $colorIndex, ')
+          ..write('customColor: $customColor, ')
+          ..write('sortOrder: $sortOrder')
           ..write(')'))
         .toString();
   }
@@ -734,6 +839,7 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
   @override
   int get hashCode => Object.hash(
     id,
+    groupId,
     semesterId,
     name,
     teacher,
@@ -743,12 +849,15 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
     endMinute,
     weeks,
     colorIndex,
+    customColor,
+    sortOrder,
   );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is CourseRow &&
           other.id == this.id &&
+          other.groupId == this.groupId &&
           other.semesterId == this.semesterId &&
           other.name == this.name &&
           other.teacher == this.teacher &&
@@ -757,11 +866,14 @@ class CourseRow extends DataClass implements Insertable<CourseRow> {
           other.startMinute == this.startMinute &&
           other.endMinute == this.endMinute &&
           other.weeks == this.weeks &&
-          other.colorIndex == this.colorIndex);
+          other.colorIndex == this.colorIndex &&
+          other.customColor == this.customColor &&
+          other.sortOrder == this.sortOrder);
 }
 
 class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
   final Value<String> id;
+  final Value<String> groupId;
   final Value<String> semesterId;
   final Value<String> name;
   final Value<String> teacher;
@@ -771,9 +883,12 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
   final Value<int> endMinute;
   final Value<String> weeks;
   final Value<int> colorIndex;
+  final Value<int?> customColor;
+  final Value<int> sortOrder;
   final Value<int> rowid;
   const CourseRowsCompanion({
     this.id = const Value.absent(),
+    this.groupId = const Value.absent(),
     this.semesterId = const Value.absent(),
     this.name = const Value.absent(),
     this.teacher = const Value.absent(),
@@ -783,10 +898,13 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
     this.endMinute = const Value.absent(),
     this.weeks = const Value.absent(),
     this.colorIndex = const Value.absent(),
+    this.customColor = const Value.absent(),
+    this.sortOrder = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CourseRowsCompanion.insert({
     required String id,
+    required String groupId,
     required String semesterId,
     required String name,
     required String teacher,
@@ -796,8 +914,11 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
     required int endMinute,
     required String weeks,
     required int colorIndex,
+    this.customColor = const Value.absent(),
+    this.sortOrder = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
+       groupId = Value(groupId),
        semesterId = Value(semesterId),
        name = Value(name),
        teacher = Value(teacher),
@@ -809,6 +930,7 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
        colorIndex = Value(colorIndex);
   static Insertable<CourseRow> custom({
     Expression<String>? id,
+    Expression<String>? groupId,
     Expression<String>? semesterId,
     Expression<String>? name,
     Expression<String>? teacher,
@@ -818,10 +940,13 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
     Expression<int>? endMinute,
     Expression<String>? weeks,
     Expression<int>? colorIndex,
+    Expression<int>? customColor,
+    Expression<int>? sortOrder,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (groupId != null) 'group_id': groupId,
       if (semesterId != null) 'semester_id': semesterId,
       if (name != null) 'name': name,
       if (teacher != null) 'teacher': teacher,
@@ -831,12 +956,15 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
       if (endMinute != null) 'end_minute': endMinute,
       if (weeks != null) 'weeks': weeks,
       if (colorIndex != null) 'color_index': colorIndex,
+      if (customColor != null) 'custom_color': customColor,
+      if (sortOrder != null) 'sort_order': sortOrder,
       if (rowid != null) 'rowid': rowid,
     });
   }
 
   CourseRowsCompanion copyWith({
     Value<String>? id,
+    Value<String>? groupId,
     Value<String>? semesterId,
     Value<String>? name,
     Value<String>? teacher,
@@ -846,10 +974,13 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
     Value<int>? endMinute,
     Value<String>? weeks,
     Value<int>? colorIndex,
+    Value<int?>? customColor,
+    Value<int>? sortOrder,
     Value<int>? rowid,
   }) {
     return CourseRowsCompanion(
       id: id ?? this.id,
+      groupId: groupId ?? this.groupId,
       semesterId: semesterId ?? this.semesterId,
       name: name ?? this.name,
       teacher: teacher ?? this.teacher,
@@ -859,6 +990,8 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
       endMinute: endMinute ?? this.endMinute,
       weeks: weeks ?? this.weeks,
       colorIndex: colorIndex ?? this.colorIndex,
+      customColor: customColor ?? this.customColor,
+      sortOrder: sortOrder ?? this.sortOrder,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -868,6 +1001,9 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
+    }
+    if (groupId.present) {
+      map['group_id'] = Variable<String>(groupId.value);
     }
     if (semesterId.present) {
       map['semester_id'] = Variable<String>(semesterId.value);
@@ -896,6 +1032,12 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
     if (colorIndex.present) {
       map['color_index'] = Variable<int>(colorIndex.value);
     }
+    if (customColor.present) {
+      map['custom_color'] = Variable<int>(customColor.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -906,6 +1048,7 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
   String toString() {
     return (StringBuffer('CourseRowsCompanion(')
           ..write('id: $id, ')
+          ..write('groupId: $groupId, ')
           ..write('semesterId: $semesterId, ')
           ..write('name: $name, ')
           ..write('teacher: $teacher, ')
@@ -915,6 +1058,8 @@ class CourseRowsCompanion extends UpdateCompanion<CourseRow> {
           ..write('endMinute: $endMinute, ')
           ..write('weeks: $weeks, ')
           ..write('colorIndex: $colorIndex, ')
+          ..write('customColor: $customColor, ')
+          ..write('sortOrder: $sortOrder, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2068,24 +2213,6 @@ final class $$SemesterRowsTableReferences
     extends BaseReferences<_$AppDatabase, $SemesterRowsTable, SemesterRow> {
   $$SemesterRowsTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
-  static MultiTypedResultKey<$CourseRowsTable, List<CourseRow>>
-  _courseRowsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
-    db.courseRows,
-    aliasName: 'semester_rows__id__course_rows__semester_id',
-  );
-
-  $$CourseRowsTableProcessedTableManager get courseRowsRefs {
-    final manager = $$CourseRowsTableTableManager(
-      $_db,
-      $_db.courseRows,
-    ).filter((f) => f.semesterId.id.sqlEquals($_itemColumn<String>('id')!));
-
-    final cache = $_typedResult.readTableOrNull(_courseRowsRefsTable($_db));
-    return ProcessedTableManager(
-      manager.$state.copyWith(prefetchedData: cache),
-    );
-  }
-
   static MultiTypedResultKey<$GradeRowsTable, List<GradeRow>>
   _gradeRowsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
     db.gradeRows,
@@ -2133,31 +2260,6 @@ class $$SemesterRowsTableFilterComposer
     column: $table.weeks,
     builder: (column) => ColumnFilters(column),
   );
-
-  Expression<bool> courseRowsRefs(
-    Expression<bool> Function($$CourseRowsTableFilterComposer f) f,
-  ) {
-    final $$CourseRowsTableFilterComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.id,
-      referencedTable: $db.courseRows,
-      getReferencedColumn: (t) => t.semesterId,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$CourseRowsTableFilterComposer(
-            $db: $db,
-            $table: $db.courseRows,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return f(composer);
-  }
 
   Expression<bool> gradeRowsRefs(
     Expression<bool> Function($$GradeRowsTableFilterComposer f) f,
@@ -2236,31 +2338,6 @@ class $$SemesterRowsTableAnnotationComposer
   GeneratedColumn<int> get weeks =>
       $composableBuilder(column: $table.weeks, builder: (column) => column);
 
-  Expression<T> courseRowsRefs<T extends Object>(
-    Expression<T> Function($$CourseRowsTableAnnotationComposer a) f,
-  ) {
-    final $$CourseRowsTableAnnotationComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.id,
-      referencedTable: $db.courseRows,
-      getReferencedColumn: (t) => t.semesterId,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$CourseRowsTableAnnotationComposer(
-            $db: $db,
-            $table: $db.courseRows,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return f(composer);
-  }
-
   Expression<T> gradeRowsRefs<T extends Object>(
     Expression<T> Function($$GradeRowsTableAnnotationComposer a) f,
   ) {
@@ -2300,7 +2377,7 @@ class $$SemesterRowsTableTableManager
           $$SemesterRowsTableUpdateCompanionBuilder,
           (SemesterRow, $$SemesterRowsTableReferences),
           SemesterRow,
-          PrefetchHooks Function({bool courseRowsRefs, bool gradeRowsRefs})
+          PrefetchHooks Function({bool gradeRowsRefs})
         > {
   $$SemesterRowsTableTableManager(_$AppDatabase db, $SemesterRowsTable table)
     : super(
@@ -2349,61 +2426,37 @@ class $$SemesterRowsTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback:
-              ({courseRowsRefs = false, gradeRowsRefs = false}) {
-                return PrefetchHooks(
-                  db: db,
-                  explicitlyWatchedTables: [
-                    if (courseRowsRefs) db.courseRows,
-                    if (gradeRowsRefs) db.gradeRows,
-                  ],
-                  addJoins: null,
-                  getPrefetchedDataCallback: (items) async {
-                    return [
-                      if (courseRowsRefs)
-                        await $_getPrefetchedDataByColumns<
-                          SemesterRow,
-                          $SemesterRowsTable,
-                          CourseRow,
-                          $CourseRowsTable
-                        >(
-                          currentTable: table,
-                          referencedTable: $$SemesterRowsTableReferences
-                              ._courseRowsRefsTable(db),
-                          managerFromTypedResult: (p0) =>
-                              $$SemesterRowsTableReferences(
-                                db,
-                                table,
-                                p0,
-                              ).courseRowsRefs,
-                          currentColumn: 'id',
-                          referencedColumn: 'semester_id',
-                          typedResults: items,
-                        ),
-                      if (gradeRowsRefs)
-                        await $_getPrefetchedDataByColumns<
-                          SemesterRow,
-                          $SemesterRowsTable,
-                          GradeRow,
-                          $GradeRowsTable
-                        >(
-                          currentTable: table,
-                          referencedTable: $$SemesterRowsTableReferences
-                              ._gradeRowsRefsTable(db),
-                          managerFromTypedResult: (p0) =>
-                              $$SemesterRowsTableReferences(
-                                db,
-                                table,
-                                p0,
-                              ).gradeRowsRefs,
-                          currentColumn: 'id',
-                          referencedColumn: 'semester_id',
-                          typedResults: items,
-                        ),
-                    ];
-                  },
-                );
+          prefetchHooksCallback: ({gradeRowsRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [if (gradeRowsRefs) db.gradeRows],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (gradeRowsRefs)
+                    await $_getPrefetchedDataByColumns<
+                      SemesterRow,
+                      $SemesterRowsTable,
+                      GradeRow,
+                      $GradeRowsTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$SemesterRowsTableReferences
+                          ._gradeRowsRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$SemesterRowsTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).gradeRowsRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'semester_id',
+                      typedResults: items,
+                    ),
+                ];
               },
+            );
+          },
         ),
       );
 }
@@ -2420,10 +2473,11 @@ typedef $$SemesterRowsTableProcessedTableManager =
       $$SemesterRowsTableUpdateCompanionBuilder,
       (SemesterRow, $$SemesterRowsTableReferences),
       SemesterRow,
-      PrefetchHooks Function({bool courseRowsRefs, bool gradeRowsRefs})
+      PrefetchHooks Function({bool gradeRowsRefs})
     >;
 typedef $$CourseRowsTableCreateCompanionBuilder = CourseRowsCompanion Function({
   required String id,
+  required String groupId,
   required String semesterId,
   required String name,
   required String teacher,
@@ -2433,10 +2487,13 @@ typedef $$CourseRowsTableCreateCompanionBuilder = CourseRowsCompanion Function({
   required int endMinute,
   required String weeks,
   required int colorIndex,
+  Value<int?> customColor,
+  Value<int> sortOrder,
   Value<int> rowid,
 });
 typedef $$CourseRowsTableUpdateCompanionBuilder = CourseRowsCompanion Function({
   Value<String> id,
+  Value<String> groupId,
   Value<String> semesterId,
   Value<String> name,
   Value<String> teacher,
@@ -2446,31 +2503,10 @@ typedef $$CourseRowsTableUpdateCompanionBuilder = CourseRowsCompanion Function({
   Value<int> endMinute,
   Value<String> weeks,
   Value<int> colorIndex,
+  Value<int?> customColor,
+  Value<int> sortOrder,
   Value<int> rowid,
 });
-
-final class $$CourseRowsTableReferences
-    extends BaseReferences<_$AppDatabase, $CourseRowsTable, CourseRow> {
-  $$CourseRowsTableReferences(super.$_db, super.$_table, super.$_typedResult);
-
-  static $SemesterRowsTable _semesterIdTable(_$AppDatabase db) => db
-      .semesterRows
-      .createAlias('course_rows__semester_id__semester_rows__id');
-
-  $$SemesterRowsTableProcessedTableManager get semesterId {
-    final $_column = $_itemColumn<String>('semester_id')!;
-
-    final manager = $$SemesterRowsTableTableManager(
-      $_db,
-      $_db.semesterRows,
-    ).filter((f) => f.id.sqlEquals($_column));
-    final item = $_typedResult.readTableOrNull(_semesterIdTable($_db));
-    if (item == null) return manager;
-    return ProcessedTableManager(
-      manager.$state.copyWith(prefetchedData: [item]),
-    );
-  }
-}
 
 class $$CourseRowsTableFilterComposer
     extends Composer<_$AppDatabase, $CourseRowsTable> {
@@ -2483,6 +2519,16 @@ class $$CourseRowsTableFilterComposer
   });
   ColumnFilters<String> get id => $composableBuilder(
     column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get groupId => $composableBuilder(
+    column: $table.groupId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get semesterId => $composableBuilder(
+    column: $table.semesterId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2526,28 +2572,15 @@ class $$CourseRowsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  $$SemesterRowsTableFilterComposer get semesterId {
-    final $$SemesterRowsTableFilterComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.semesterId,
-      referencedTable: $db.semesterRows,
-      getReferencedColumn: (t) => t.id,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$SemesterRowsTableFilterComposer(
-            $db: $db,
-            $table: $db.semesterRows,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
+  ColumnFilters<int> get customColor => $composableBuilder(
+    column: $table.customColor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$CourseRowsTableOrderingComposer
@@ -2561,6 +2594,16 @@ class $$CourseRowsTableOrderingComposer
   });
   ColumnOrderings<String> get id => $composableBuilder(
     column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get groupId => $composableBuilder(
+    column: $table.groupId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get semesterId => $composableBuilder(
+    column: $table.semesterId,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -2604,28 +2647,15 @@ class $$CourseRowsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  $$SemesterRowsTableOrderingComposer get semesterId {
-    final $$SemesterRowsTableOrderingComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.semesterId,
-      referencedTable: $db.semesterRows,
-      getReferencedColumn: (t) => t.id,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$SemesterRowsTableOrderingComposer(
-            $db: $db,
-            $table: $db.semesterRows,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
+  ColumnOrderings<int> get customColor => $composableBuilder(
+    column: $table.customColor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CourseRowsTableAnnotationComposer
@@ -2639,6 +2669,14 @@ class $$CourseRowsTableAnnotationComposer
   });
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get groupId =>
+      $composableBuilder(column: $table.groupId, builder: (column) => column);
+
+  GeneratedColumn<String> get semesterId => $composableBuilder(
+    column: $table.semesterId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
@@ -2668,28 +2706,13 @@ class $$CourseRowsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  $$SemesterRowsTableAnnotationComposer get semesterId {
-    final $$SemesterRowsTableAnnotationComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.semesterId,
-      referencedTable: $db.semesterRows,
-      getReferencedColumn: (t) => t.id,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$SemesterRowsTableAnnotationComposer(
-            $db: $db,
-            $table: $db.semesterRows,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
+  GeneratedColumn<int> get customColor => $composableBuilder(
+    column: $table.customColor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
 }
 
 class $$CourseRowsTableTableManager
@@ -2703,9 +2726,12 @@ class $$CourseRowsTableTableManager
           $$CourseRowsTableAnnotationComposer,
           $$CourseRowsTableCreateCompanionBuilder,
           $$CourseRowsTableUpdateCompanionBuilder,
-          (CourseRow, $$CourseRowsTableReferences),
+          (
+            CourseRow,
+            BaseReferences<_$AppDatabase, $CourseRowsTable, CourseRow>,
+          ),
           CourseRow,
-          PrefetchHooks Function({bool semesterId})
+          PrefetchHooks Function()
         > {
   $$CourseRowsTableTableManager(_$AppDatabase db, $CourseRowsTable table)
     : super(
@@ -2721,6 +2747,7 @@ class $$CourseRowsTableTableManager
           updateCompanionCallback:
               ({
                 Value<String> id = const Value.absent(),
+                Value<String> groupId = const Value.absent(),
                 Value<String> semesterId = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> teacher = const Value.absent(),
@@ -2730,9 +2757,12 @@ class $$CourseRowsTableTableManager
                 Value<int> endMinute = const Value.absent(),
                 Value<String> weeks = const Value.absent(),
                 Value<int> colorIndex = const Value.absent(),
+                Value<int?> customColor = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CourseRowsCompanion(
                 id: id,
+                groupId: groupId,
                 semesterId: semesterId,
                 name: name,
                 teacher: teacher,
@@ -2742,11 +2772,14 @@ class $$CourseRowsTableTableManager
                 endMinute: endMinute,
                 weeks: weeks,
                 colorIndex: colorIndex,
+                customColor: customColor,
+                sortOrder: sortOrder,
                 rowid: rowid,
               ),
           createCompanionCallback:
               ({
                 required String id,
+                required String groupId,
                 required String semesterId,
                 required String name,
                 required String teacher,
@@ -2756,9 +2789,12 @@ class $$CourseRowsTableTableManager
                 required int endMinute,
                 required String weeks,
                 required int colorIndex,
+                Value<int?> customColor = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CourseRowsCompanion.insert(
                 id: id,
+                groupId: groupId,
                 semesterId: semesterId,
                 name: name,
                 teacher: teacher,
@@ -2768,55 +2804,23 @@ class $$CourseRowsTableTableManager
                 endMinute: endMinute,
                 weeks: weeks,
                 colorIndex: colorIndex,
+                customColor: customColor,
+                sortOrder: sortOrder,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
                   e.readTable<$CourseRowsTable, CourseRow>(table),
-                  $$CourseRowsTableReferences(db, table, e),
+                  BaseReferences<_$AppDatabase, $CourseRowsTable, CourseRow>(
+                    db,
+                    table,
+                    e,
+                  ),
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({semesterId = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [],
-              addJoins:
-                  <
-                    T extends TableManagerState<
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic
-                    >
-                  >(state) {
-                    if (semesterId) {
-                      state = state.withJoin(
-                        currentTable: table,
-                        currentColumn: table.semesterId,
-                        referencedTable: $$CourseRowsTableReferences
-                            ._semesterIdTable(db),
-                        referencedColumn: $$CourseRowsTableReferences
-                            ._semesterIdTable(db)
-                            .id,
-                      ) as T;
-                    }
-
-                    return state;
-                  },
-              getPrefetchedDataCallback: (items) async {
-                return [];
-              },
-            );
-          },
+          prefetchHooksCallback: null,
         ),
       );
 }
@@ -2831,9 +2835,9 @@ typedef $$CourseRowsTableProcessedTableManager =
       $$CourseRowsTableAnnotationComposer,
       $$CourseRowsTableCreateCompanionBuilder,
       $$CourseRowsTableUpdateCompanionBuilder,
-      (CourseRow, $$CourseRowsTableReferences),
+      (CourseRow, BaseReferences<_$AppDatabase, $CourseRowsTable, CourseRow>),
       CourseRow,
-      PrefetchHooks Function({bool semesterId})
+      PrefetchHooks Function()
     >;
 typedef $$GradeRowsTableCreateCompanionBuilder = GradeRowsCompanion Function({
   required String id,

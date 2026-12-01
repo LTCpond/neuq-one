@@ -33,6 +33,8 @@ Course _$CourseFromJson(Map<String, dynamic> json) => Course(
       .map((e) => (e as num).toInt())
       .toList(),
   colorIndex: (json['colorIndex'] as num).toInt(),
+  groupId: json['groupId'] as String?,
+  customColor: (json['customColor'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$CourseToJson(Course instance) => <String, dynamic>{
@@ -46,4 +48,6 @@ Map<String, dynamic> _$CourseToJson(Course instance) => <String, dynamic>{
   'endMinute': instance.endMinute,
   'weeks': instance.weeks,
   'colorIndex': instance.colorIndex,
+  'groupId': ?instance.groupId,
+  'customColor': ?instance.customColor,
 };

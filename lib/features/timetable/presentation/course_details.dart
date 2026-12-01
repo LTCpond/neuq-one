@@ -5,8 +5,10 @@ import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../../../core/widgets/editor.dart';
 import '../../../core/widgets/screen.dart';
+import '../domain/course_colors.dart';
+import '../domain/local_course.dart';
 import '../domain/timetable.dart';
-import 'timetable_editors.dart';
+import 'local_course_editor_page.dart';
 import 'timetable_palette.dart';
 
 class CourseTile extends StatelessWidget {
@@ -28,7 +30,7 @@ class CourseTile extends StatelessWidget {
           width: 5,
           height: 38,
           decoration: BoxDecoration(
-            color: courseBlockColors(context, course.colorIndex).$2,
+            color: courseBlockColorsOf(context, courseColorOf(course)).$2,
             borderRadius: BorderRadius.circular(4),
           ),
         ),
@@ -48,11 +50,12 @@ Future<void> showCourseDetails(
   BuildContext context,
   TimetableRepository repository,
   Semester semester,
-  Course course,
-) async {
-  final (background, foreground) = courseBlockColors(
+  Course course, {
+  LocalCourseStore? localRepository,
+}) async {
+  final (background, foreground) = courseBlockColorsOf(
     context,
-    course.colorIndex,
+    courseColorOf(course),
   );
   final local = !isSchoolRecord(course.id);
   final action = await showModalBottomSheet<String>(
@@ -76,7 +79,11 @@ Future<void> showCourseDetails(
         ),
         (Icons.location_on_outlined, '上课地点', course.room),
         (Icons.person_outline, '授课教师', course.teacher),
-        (Icons.calendar_month_outlined, '教学周', _courseWeeks(course.weeks)),
+        (
+          Icons.calendar_month_outlined,
+          '教学周',
+          formatWeeks(course.weeks, semesterWeeks: semester.weeks),
+        ),
       ];
       return SafeArea(
         top: false,
@@ -219,38 +226,36 @@ Future<void> showCourseDetails(
     },
   );
   if (!context.mounted) return;
+  final groupId = course.groupId ?? course.id;
   if (action == 'edit') {
-    await editCourse(
-      context,
-      repository,
-      semester,
-      course: course,
-      defaultDay: course.weekday,
+    final existing = localRepository == null
+        ? localCourseFromCourse(course)
+        : await localRepository.findLocalCourse(groupId);
+    if (!context.mounted) return;
+    if (existing == null) {
+      showMessage(context, '找不到这门课程，可能已被删除');
+      return;
+    }
+    await Navigator.of(context, rootNavigator: true).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => LocalCourseEditorPage(
+          semester: semester,
+          repository: repository,
+          course: existing,
+        ),
+      ),
     );
   } else if (action == 'delete' &&
-      await confirmAction(context, '删除课程？', '会移除「${course.name}」的全部教学周安排。')) {
+      await confirmAction(context, '删除课程？', '会移除「${course.name}」的全部上课时段。')) {
     try {
-      await repository.deleteCourse(course.id);
+      if (localRepository != null) {
+        await localRepository.deleteLocalCourse(groupId);
+      } else {
+        await repository.deleteCourse(course.id);
+      }
       if (context.mounted) showMessage(context, '课程已删除');
     } catch (_) {
       if (context.mounted) showMessage(context, '删除失败，请重试');
     }
   }
-}
-
-String _courseWeeks(List<int> weeks) {
-  if (weeks.isEmpty) return '';
-  final sorted = weeks.toSet().toList()..sort();
-  final ranges = <String>[];
-  var start = sorted.first;
-  var end = start;
-  for (final week in sorted.skip(1)) {
-    if (week != end + 1) {
-      ranges.add(start == end ? '$start' : '$start–$end');
-      start = week;
-    }
-    end = week;
-  }
-  ranges.add(start == end ? '$start' : '$start–$end');
-  return '第 ${ranges.join('、')} 周';
 }

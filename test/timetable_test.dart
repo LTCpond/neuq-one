@@ -47,6 +47,25 @@ void main() {
     },
   );
 
+  test('week labels keep gaps exact and describe parity ranges', () {
+    expect(
+      formatWeeks([for (var week = 1; week <= 16; week++) week]),
+      '第1–16周',
+    );
+    expect(
+      formatWeeks([
+        for (var week = 1; week <= 15; week += 2) week,
+      ], semesterWeeks: 16),
+      '第1–16周单周',
+    );
+    expect(formatWeeks([2, 4, 6, 8], semesterWeeks: 16), '第2–8周双周');
+    expect(formatWeeks([1, 2, 4, 5, 6]), '第1–2周、第4–6周');
+    expect(formatWeeks([1, 3, 5, 8]), '第1–5周单周、第8周');
+    expect(formatWeeks([1, 2, 3, 5, 7]), '第1–3周、第5–7周单周');
+    expect(formatWeeks([9]), '第9周');
+    expect(formatWeeks([]), '');
+  });
+
   test('ICS represents Beijing class time as UTC and folds UTF-8 safely', () {
     final title = '数据结构,专题;第一讲\n${List.filled(30, '课程').join()}';
     final calendar = exportIcs(term, [

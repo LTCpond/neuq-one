@@ -20,7 +20,10 @@ class SemesterRows extends Table {
 @DataClassName('CourseRow')
 class CourseRows extends Table {
   TextColumn get id => text()();
-  TextColumn get semesterId => text().references(SemesterRows, #id)();
+  TextColumn get groupId => text()();
+  // Local courses may belong to a school semester, so this is intentionally not
+  // a foreign key. The repository validates the referenced term instead.
+  TextColumn get semesterId => text()();
   TextColumn get name => text()();
   TextColumn get teacher => text()();
   TextColumn get room => text()();
@@ -29,6 +32,8 @@ class CourseRows extends Table {
   IntColumn get endMinute => integer()();
   TextColumn get weeks => text()();
   IntColumn get colorIndex => integer()();
+  IntColumn get customColor => integer().nullable()();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
   @override
   Set<Column> get primaryKey => {id};
 }
@@ -76,7 +81,7 @@ class AppDatabase extends _$AppDatabase {
     : super(executor ?? driftDatabase(name: name));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -102,6 +107,30 @@ class AppDatabase extends _$AppDatabase {
           await customStatement(
             'UPDATE exam_rows SET ends_at = at + 3600 WHERE ends_at = 0',
           );
+        }
+      }
+      if (from < 4) {
+        final courseTables = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'course_rows'",
+        ).get();
+        if (courseTables.isNotEmpty) {
+          // Local courses gain a group id, an optional custom color and a slot
+          // order. The table is rebuilt without the semester foreign key so a
+          // local course can reference a cached school term as well.
+          await migrator.alterTable(
+            TableMigration(
+              courseRows,
+              newColumns: [
+                courseRows.groupId,
+                courseRows.customColor,
+                courseRows.sortOrder,
+              ],
+              columnTransformer: {courseRows.groupId: courseRows.id},
+            ),
+          );
+        } else {
+          // A partially initialized database may not have the table yet.
+          await migrator.createTable(courseRows);
         }
       }
     },
