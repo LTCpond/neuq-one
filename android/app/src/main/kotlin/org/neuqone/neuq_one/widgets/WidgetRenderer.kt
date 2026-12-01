@@ -1,9 +1,7 @@
 package org.neuqone.neuq_one.widgets
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
@@ -31,21 +29,20 @@ internal class WidgetRenderer(private val context: Context) {
 
     fun render(
         kind: WidgetKind, id: Int, size: WidgetSize, data: WidgetData,
-        selectedWeek: Int?, link: String?, preview: Boolean = false
+        selectedWeek: Int?, link: String?
     ): RemoteViews = when (kind) {
-        WidgetKind.TODAY -> today(id, size, data, link, preview)
+        WidgetKind.TODAY -> today(id, size, data, link)
         WidgetKind.WEEK -> week(id, size, data, selectedWeek, link)
-        WidgetKind.EXAMS -> exams(id, size, data, link, preview)
+        WidgetKind.EXAMS -> exams(id, size, data, link)
     }
 
     private fun views(layout: Int) = RemoteViews(context.packageName, layout)
 
-    private fun today(id: Int, size: WidgetSize, data: WidgetData, link: String?, preview: Boolean): RemoteViews {
+    private fun today(id: Int, size: WidgetSize, data: WidgetData, link: String?): RemoteViews {
         val teachingWeek = data.currentWeek()
         val day = data.today.dayOfWeek.value
         val wide = WidgetSizePolicy.wide(size)
         val courses = data.todayCourses
-        val geometry = WidgetSizePolicy.list(WidgetKind.TODAY, size, look.fontScale)
         return views(R.layout.widget_today_list).apply {
             listInsets()
             val weekday = weekday(day)
@@ -59,24 +56,15 @@ internal class WidgetRenderer(private val context: Context) {
                 }
                 open(R.id.widget_empty, id, link, WidgetNavigation.TIMETABLE)
             } else {
-                collection(WidgetKind.TODAY, id, size, geometry, courses.size, link, preview) { index ->
-                    courseRow(courses[index], wide, geometry.rowHeight, id, link, preview || courses.size <= geometry.rows)
+                val stack = WidgetSizePolicy.stack(WidgetKind.TODAY, size, look.fontScale, courses.size)
+                rows(stack) { index ->
+                    courseRow(courses[index], wide, stack.rowHeight, id, link)
                 }
             }
         }
     }
 
-    internal fun collectionRows(kind: WidgetKind, size: WidgetSize, data: WidgetData): List<RemoteViews> {
-        val height = WidgetSizePolicy.list(kind, size, look.fontScale).rowHeight
-        return when (kind) {
-            WidgetKind.TODAY -> if (data.todayCoursesEnded) emptyList() else data.todayCourses
-                .map { courseRow(it, WidgetSizePolicy.wide(size), height, 0, null, false) }
-            WidgetKind.EXAMS -> data.exams.map { examRow(it, data, R.layout.widget_exam_wide, height, fillIn = true) }
-            else -> emptyList()
-        }
-    }
-
-    private fun courseRow(course: JSONObject, wide: Boolean, height: Int, id: Int, link: String?, direct: Boolean) =
+    private fun courseRow(course: JSONObject, wide: Boolean, height: Int, id: Int, link: String?) =
         views(if (wide) R.layout.widget_course_wide else R.layout.widget_course_small).apply {
             setInt(R.id.widget_row_height, "setHeight", look.dp(height))
             text(R.id.widget_course_name, course.getString("name"))
@@ -90,16 +78,11 @@ internal class WidgetRenderer(private val context: Context) {
             val color = if (exam) 1 else 0
             themedColor(R.id.widget_course_stripe, "setColorFilter", colors.getLong(color).toInt(), colors.getLong(color + 2).toInt())
             if (exam) themedColor(R.id.widget_course_badge, "setTextColor", colors.getLong(1).toInt(), colors.getLong(3).toInt())
-            val courseId = course.getString("id")
-            if (direct) {
-                open(R.id.widget_row_click, id, link, if (exam) WidgetNavigation.EXAM else WidgetNavigation.COURSE, courseId)
-            } else {
-                val key = if (exam) WidgetNavigation.EXAM_ID else WidgetNavigation.COURSE_ID
-                setOnClickFillInIntent(R.id.widget_row_click, Intent().putExtra(key, courseId))
-            }
+            open(R.id.widget_row_click, id, link, if (exam) WidgetNavigation.EXAM else WidgetNavigation.COURSE,
+                course.getString("id"))
         }
 
-    private fun exams(id: Int, size: WidgetSize, data: WidgetData, link: String?, preview: Boolean): RemoteViews {
+    private fun exams(id: Int, size: WidgetSize, data: WidgetData, link: String?): RemoteViews {
         val first = data.exams.firstOrNull()
         val wide = WidgetSizePolicy.wide(size) && WidgetSizePolicy.tall(size)
         if (!wide) {
@@ -117,26 +100,26 @@ internal class WidgetRenderer(private val context: Context) {
             listInsets()
             open(R.id.widget_header, id, link, WidgetNavigation.EXAMS)
             if (first == null) {
+                text(R.id.widget_trail, "")
                 empty("暂无考试", "点击添加考试")
                 open(R.id.widget_empty, id, link, WidgetNavigation.ADD_EXAM)
             } else {
-                val geometry = WidgetSizePolicy.list(WidgetKind.EXAMS, size, look.fontScale)
-                collection(WidgetKind.EXAMS, id, size, geometry, data.exams.size, link, preview) { index ->
-                    examRow(data.exams[index], data, R.layout.widget_exam_wide, geometry.rowHeight).apply {
-                        if (preview || data.exams.size <= geometry.rows) {
-                            open(R.id.widget_row_click, id, link, WidgetNavigation.EXAM, data.exams[index].getString("id"))
-                        }
+                val stack = WidgetSizePolicy.stack(WidgetKind.EXAMS, size, look.fontScale, data.exams.size)
+                val hidden = data.exams.size - stack.rows
+                text(R.id.widget_trail, if (hidden > 0) "还有 $hidden 场" else "")
+                rows(stack) { index ->
+                    examRow(data.exams[index], data, R.layout.widget_exam_wide, stack.rowHeight).apply {
+                        open(R.id.widget_row_click, id, link, WidgetNavigation.EXAM, data.exams[index].getString("id"))
                     }
                 }
             }
         }
     }
 
-    private fun examRow(exam: JSONObject, data: WidgetData, layout: Int, height: Int = 0, fillIn: Boolean = false) = views(layout).apply {
+    private fun examRow(exam: JSONObject, data: WidgetData, layout: Int, height: Int = 0) = views(layout).apply {
         if (height > 0) {
             setInt(R.id.widget_row_height, "setHeight", look.dp(height))
         }
-        if (fillIn) setOnClickFillInIntent(R.id.widget_row_click, Intent().putExtra(WidgetNavigation.EXAM_ID, exam.getString("id")))
         val status = data.examStatus(exam)
         text(R.id.widget_count, status.label)
         text(R.id.widget_unit, status.unit)
@@ -169,38 +152,21 @@ internal class WidgetRenderer(private val context: Context) {
         text(R.id.widget_exam_room, if (conflict) "时间冲突 · $room" else room)
     }
 
-    private fun RemoteViews.collection(
-        kind: WidgetKind, id: Int, size: WidgetSize, geometry: WidgetListSize, count: Int,
-        link: String?, preview: Boolean, row: (Int) -> RemoteViews
-    ) {
+    /**
+     * Draws [WidgetStack.rows] rows straight into the widget. Launcher-hosted list views are
+     * skipped on purpose: several home screens never bind a RemoteViewsService, which left the
+     * 4×2 exam card blank even though the data was there.
+     */
+    private fun RemoteViews.rows(stack: WidgetStack, row: (Int) -> RemoteViews) {
         setViewVisibility(R.id.widget_empty, View.GONE)
-        if (preview || count <= geometry.rows) {
-            setViewVisibility(R.id.widget_list, View.GONE)
-            setViewVisibility(R.id.widget_static, View.VISIBLE)
-            removeAllViews(R.id.widget_static)
-            repeat(minOf(count, geometry.rows)) { addView(R.id.widget_static, row(it)) }
-        } else {
-            setViewVisibility(R.id.widget_list, View.VISIBLE)
-            setViewVisibility(R.id.widget_static, View.GONE)
-            removeAllViews(R.id.widget_static)
-            // Keep the viewport a multiple of the item height. ListView is free to
-            // stop between rows after a user's drag on launchers without snapping.
-            val remainder = look.dp(size.usableHeight) - look.dp(20) - 2 * look.dp(8) -
-                look.dp(geometry.rowHeight) * geometry.rows
-            listInsets(remainder.coerceAtLeast(0))
-            val adapter = Intent(context, WidgetListService::class.java)
-                .setData(Uri.Builder().scheme("neuq-widget-list").authority(kind.key)
-                    .appendPath(id.toString()).appendPath(size.width.toString()).appendPath(size.height.toString())
-                    .appendPath(link ?: "none").build())
-            @Suppress("DEPRECATION")
-            setRemoteAdapter(R.id.widget_list, adapter)
-            setPendingIntentTemplate(R.id.widget_list, WidgetNavigation.open(context, id, link,
-                WidgetNavigation.SCHEDULE_ITEM, collection = true))
-        }
+        setViewVisibility(R.id.widget_static, View.VISIBLE)
+        removeAllViews(R.id.widget_static)
+        setViewPadding(R.id.widget_static, 0, look.dp(stack.gap), 0, 0)
+        repeat(stack.rows) { addView(R.id.widget_static, row(it)) }
     }
 
-    private fun RemoteViews.listInsets(extraBottom: Int = 0) =
-        setViewPadding(R.id.widget_root, look.dp(10), look.dp(8), look.dp(10), look.dp(8) + extraBottom)
+    private fun RemoteViews.listInsets() =
+        setViewPadding(R.id.widget_root, look.dp(10), look.dp(8), look.dp(10), look.dp(8))
 
     private fun week(id: Int, size: WidgetSize, data: WidgetData, selected: Int?, link: String?): RemoteViews =
         views(R.layout.widget_week).apply {
@@ -365,7 +331,6 @@ internal class WidgetRenderer(private val context: Context) {
 
     private fun RemoteViews.empty(title: String, hint: String) {
         setViewVisibility(R.id.widget_empty, View.VISIBLE)
-        setViewVisibility(R.id.widget_list, View.GONE)
         setViewVisibility(R.id.widget_static, View.GONE)
         text(R.id.widget_empty_title, title)
         text(R.id.widget_empty_hint, hint)

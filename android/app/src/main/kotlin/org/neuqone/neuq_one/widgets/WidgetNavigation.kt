@@ -6,7 +6,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import org.neuqone.neuq_one.MainActivity
 import java.security.MessageDigest
 import java.time.LocalDate
@@ -33,8 +32,7 @@ internal object WidgetNavigation {
     }
 
     fun open(
-        context: Context, id: Int, link: String?, target: String,
-        record: String? = null, collection: Boolean = false
+        context: Context, id: Int, link: String?, target: String, record: String? = null
     ): PendingIntent {
         val token = link ?: installToken(context)
         val uri = Uri.Builder().scheme("neuq-widget").authority("open")
@@ -44,10 +42,7 @@ internal object WidgetNavigation {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (record != null && target == COURSE) intent.putExtra(COURSE_ID, record)
         if (record != null && target == EXAM) intent.putExtra(EXAM_ID, record)
-        val mutability = if (collection) {
-            if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-        } else PendingIntent.FLAG_IMMUTABLE
-        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
     fun read(context: Context, intent: Intent?, store: WidgetSnapshotStore): Link? {

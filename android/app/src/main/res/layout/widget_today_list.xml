@@ -3,7 +3,6 @@
         <TextView android:id="@+id/widget_title" android:layout_width="0dp" android:layout_height="wrap_content" android:textColor="@color/widget_primary" android:textSize="15sp" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end" android:textStyle="bold" android:layout_weight="1" android:text="今日课表" />
         <TextView android:id="@+id/widget_trail" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/widget_muted" android:textSize="11sp" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"  />
     </LinearLayout>
-    <ListView android:id="@+id/widget_list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:divider="@null" android:dividerHeight="0dp" android:overScrollMode="never" android:scrollbars="none" />
     <LinearLayout android:id="@+id/widget_static" android:layout_width="match_parent" android:layout_height="0dp" android:orientation="vertical" android:layout_weight="1" android:visibility="gone" />
     <LinearLayout
         android:id="@+id/widget_empty"

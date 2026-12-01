@@ -123,7 +123,7 @@ class WidgetDataBridge(private val activity: Activity, messenger: BinaryMessenge
             }
             val views = runCatching {
                 WidgetRenderer(activity).render(kind, 0, size,
-                    WidgetData(WidgetUpdateManager.store(context).snapshot()), null, null, preview = true)
+                    WidgetData(WidgetUpdateManager.store(context).snapshot()), null, null)
             }.getOrElse {
                 activity.runOnUiThread { result.error("widget_preview", null, null) }
                 return@submit

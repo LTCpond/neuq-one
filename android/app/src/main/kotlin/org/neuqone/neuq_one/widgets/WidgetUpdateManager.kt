@@ -13,8 +13,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.util.SizeF
 import android.widget.RemoteViews
-import android.widget.RemoteViewsService
-import java.time.Instant
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -147,9 +145,6 @@ internal object WidgetUpdateManager {
                         else -> RemoteViews(rendered.last(), rendered.first())
                     }
                     manager.updateAppWidget(id, views)
-                    if (kind == WidgetKind.EXAMS || kind == WidgetKind.TODAY) {
-                        manager.notifyAppWidgetViewDataChanged(id, org.neuqone.neuq_one.R.id.widget_list)
-                    }
                 }
             }
         }
@@ -188,45 +183,5 @@ internal object WidgetUpdateManager {
         val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         if (at == null) alarm.cancel(pending)
         else alarm.set(AlarmManager.RTC, at, pending)
-    }
-}
-
-class WidgetListService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = widgetListFactory(applicationContext, intent)
-}
-
-internal fun widgetListFactory(context: Context, intent: Intent): RemoteViewsService.RemoteViewsFactory {
-    val uri = intent.data
-    val type = WidgetKind.parse(uri?.host)
-    val parts = uri?.pathSegments.orEmpty()
-    val id = parts.getOrNull(0)?.toIntOrNull()
-    val width = parts.getOrNull(1)?.toIntOrNull()
-    val height = parts.getOrNull(2)?.toIntOrNull()
-    val ownerLink = parts.getOrNull(3)
-    return object : RemoteViewsService.RemoteViewsFactory {
-        @Volatile private var rows = emptyList<RemoteViews>()
-        @Volatile private var store: WidgetSnapshotStore? = null
-        override fun onCreate() = Unit
-        override fun onDataSetChanged() {
-            if ((type != WidgetKind.TODAY && type != WidgetKind.EXAMS) || id == null ||
-                width == null || height == null) return
-            rows = WidgetUpdateManager.await(emptyList()) {
-                val current = WidgetUpdateManager.store(context)
-                store = current
-                if (ownerLink != current.visibleLink || WidgetUpdateManager.kind(context, id) != type) emptyList()
-                else WidgetRenderer(context).collectionRows(type, WidgetSize(width, height), WidgetData(current.snapshot()))
-            }
-        }
-        override fun onDestroy() {
-            rows = emptyList()
-            store = null
-        }
-        private fun visibleRows() = if (ownerLink != null && store?.visibleLink == ownerLink) rows else emptyList()
-        override fun getCount() = visibleRows().size
-        override fun getViewAt(position: Int): RemoteViews? = visibleRows().getOrNull(position)
-        override fun getLoadingView(): RemoteViews? = null
-        override fun getViewTypeCount() = 1
-        override fun getItemId(position: Int) = position.toLong()
-        override fun hasStableIds() = false
     }
 }

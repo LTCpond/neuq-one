@@ -49,7 +49,7 @@ class WidgetInstrumentation : Instrumentation() {
         }
         val report = Bundle().apply {
             putString("stream", outcome.fold(
-                { "\nWidget checks passed (snapshot, timetable, exam and course clocks, sizing, launcher registration, Light/Dark RemoteViews, queue${if (assertHost) ", host binding and collection" else ""}).\n" },
+                { "\nWidget checks passed (snapshot, timetable, exam and course clocks, sizing, launcher registration, Light/Dark RemoteViews, queue${if (assertHost) " and host binding" else ""}).\n" },
                 { error -> StringWriter().apply { error.printStackTrace(PrintWriter(this)) }.toString() }
             ))
         }
@@ -122,11 +122,17 @@ class WidgetInstrumentation : Instrumentation() {
     }
 
     private fun todayCourseBoundaries() {
+        // 10:00: the 08:00–09:35 course is over, so it leaves the widget and the next refresh
+        // waits for the 11:40 end of the course after it.
+        val morning = WidgetData(sample, now)
+        check(morning.todayCourses.map { it.getString("id") } == listOf("b", "c", "d"))
+        check(!morning.todayCoursesEnded)
+        check(morning.nextUpdate(includeToday = true, includeExams = false) == Instant.parse("2026-11-30T03:40:00Z").toEpochMilli())
         val before = WidgetData(sample, lastCourseEnd.minusSeconds(1))
-        check(before.todayCourses.size == 4 && !before.todayCoursesEnded)
+        check(before.todayCourses.map { it.getString("id") } == listOf("d") && !before.todayCoursesEnded)
         check(before.nextUpdate(includeToday = true, includeExams = true) == lastCourseEnd.toEpochMilli())
         val finished = WidgetData(sample, lastCourseEnd)
-        check(finished.todayCoursesEnded)
+        check(finished.todayCoursesEnded && finished.todayCourses.isEmpty())
         val midnight = Instant.parse("2026-11-30T16:00:00Z")
         check(finished.nextUpdate(includeToday = true, includeExams = false) == midnight.toEpochMilli())
         val dayOff = WidgetData(sample, midnight)
@@ -173,7 +179,7 @@ class WidgetInstrumentation : Instrumentation() {
 
         val context = targetContext
         for (size in listOf(WidgetSize(150, 152), WidgetSize(304, 152))) {
-            val views = WidgetRenderer(context).render(WidgetKind.TODAY, 0, size, during, null, null, preview = true)
+            val views = WidgetRenderer(context).render(WidgetKind.TODAY, 0, size, during, null, null)
             runOnMainSync {
                 val view = views.apply(context, FrameLayout(context))
                 check(view.findViewById<TextView>(R.id.widget_course_badge).text == "⚠ 考试")
@@ -183,7 +189,7 @@ class WidgetInstrumentation : Instrumentation() {
             }
         }
         for (size in listOf(WidgetSize(304, 380), WidgetSize(304, 456))) {
-            val views = WidgetRenderer(context).render(WidgetKind.WEEK, 0, size, during, null, null, preview = true)
+            val views = WidgetRenderer(context).render(WidgetKind.WEEK, 0, size, during, null, null)
             runOnMainSync {
                 val view = views.apply(context, FrameLayout(context))
                 check(view.findViewById<TextView>(R.id.widget_day_name).text == "周一·")
@@ -197,10 +203,17 @@ class WidgetInstrumentation : Instrumentation() {
     private fun instanceOptions() {
         val two = WidgetSize(150, 152)
         val four = WidgetSize(304, 152)
-        check(WidgetSizePolicy.list(WidgetKind.TODAY, two, 1f).rows == 2)
-        check(WidgetSizePolicy.list(WidgetKind.TODAY, four, 1f).rows == 3)
-        check(WidgetSizePolicy.list(WidgetKind.EXAMS, four, 1f).rows == 2)
-        check(WidgetSizePolicy.list(WidgetKind.TODAY, WidgetSize(140, 126), 1.4f).rows == 1)
+        // Rows keep their content height and share the leftover space as equal gaps.
+        check(WidgetSizePolicy.stack(WidgetKind.TODAY, two, 1f, 4) == WidgetStack(2, 53, 8))
+        check(WidgetSizePolicy.stack(WidgetKind.TODAY, four, 1f, 4) == WidgetStack(3, 36, 5))
+        check(WidgetSizePolicy.stack(WidgetKind.EXAMS, four, 1f, 3) == WidgetStack(2, 53, 8))
+        check(WidgetSizePolicy.stack(WidgetKind.TODAY, WidgetSize(140, 126), 1.4f, 4).rows == 1)
+        // A 411dp-wide home screen reports these sizes for the reported 2×2 and 4×2 cells.
+        check(WidgetSizePolicy.stack(WidgetKind.TODAY, WidgetSize(160, 178), 1f, 2) == WidgetStack(2, 61, 16))
+        check(WidgetSizePolicy.stack(WidgetKind.TODAY, WidgetSize(353, 178), 1f, 3) == WidgetStack(3, 43, 12))
+        check(WidgetSizePolicy.stack(WidgetKind.EXAMS, WidgetSize(353, 178), 1f, 5) == WidgetStack(2, 61, 16))
+        // Fewer rows than the height allows: the gap stops at MAX_ROW_GAP instead of spreading.
+        check(WidgetSizePolicy.stack(WidgetKind.TODAY, WidgetSize(353, 178), 1f, 2) == WidgetStack(2, 47, 16))
         check(!WidgetSizePolicy.weekFits(WidgetSize(304, 320)))
         check(WidgetSizePolicy.weekFits(WidgetSize(304, 380)))
         val legacy = Bundle().apply {
@@ -245,11 +258,16 @@ class WidgetInstrumentation : Instrumentation() {
         val layouts = listOf(
             Triple("today-2x2", WidgetKind.TODAY, WidgetSize(150, 152)),
             Triple("today-4x2", WidgetKind.TODAY, WidgetSize(304, 152)),
+            Triple("today-2x2-tall", WidgetKind.TODAY, WidgetSize(160, 178)),
+            Triple("today-4x2-tall", WidgetKind.TODAY, WidgetSize(353, 178)),
             Triple("week-4x5", WidgetKind.WEEK, WidgetSize(304, 380)),
             Triple("week-4x6", WidgetKind.WEEK, WidgetSize(304, 456)),
             Triple("exams-2x1", WidgetKind.EXAMS, WidgetSize(150, 72)),
             Triple("exams-2x2", WidgetKind.EXAMS, WidgetSize(150, 152)),
             Triple("exams-4x2", WidgetKind.EXAMS, WidgetSize(304, 152)),
+            Triple("exams-4x2-tall", WidgetKind.EXAMS, WidgetSize(353, 178)),
+            Triple("today-two-4x2-tall", WidgetKind.TODAY, WidgetSize(353, 178)),
+            Triple("today-two-2x2-tall", WidgetKind.TODAY, WidgetSize(160, 178)),
             Triple("today-free-2x2", WidgetKind.TODAY, WidgetSize(150, 152)),
             Triple("today-free-4x2", WidgetKind.TODAY, WidgetSize(304, 152)),
             Triple("today-done-2x2", WidgetKind.TODAY, WidgetSize(150, 152)),
@@ -266,8 +284,8 @@ class WidgetInstrumentation : Instrumentation() {
                     label.startsWith("today-done") -> lastCourseEnd
                     else -> now
                 }
-                val data = WidgetData(sample, instant)
-                val views = WidgetRenderer(context).render(kind, 0, size, data, null, null, preview = true)
+                val data = WidgetData(if (label.startsWith("today-two")) twoCourseToday else sample, instant)
+                val views = WidgetRenderer(context).render(kind, 0, size, data, null, null)
                 var bitmap: Bitmap? = null
                 var error: Throwable? = null
                 runOnMainSync {
@@ -282,7 +300,7 @@ class WidgetInstrumentation : Instrumentation() {
                             check(view.findViewById<TextView>(R.id.widget_empty_title).text == expected.first)
                             check(view.findViewById<TextView>(R.id.widget_empty_hint).text == expected.second)
                             check(view.findViewById<View>(R.id.widget_today_status_icon).visibility == View.VISIBLE)
-                            check(view.findViewById<View>(R.id.widget_list).visibility == View.GONE)
+                            check(view.findViewById<View>(R.id.widget_static).visibility == View.GONE)
                         }
                         WidgetPreview.draw(context, views, size)
                     }
@@ -358,20 +376,11 @@ class WidgetInstrumentation : Instrumentation() {
             check(WidgetUpdateManager.await<WidgetNavigation.Link?>(null) {
                 WidgetNavigation.read(context, forged, WidgetUpdateManager.store(context))
             } == null)
-            val adapter = Intent().setData(Uri.parse("neuq-widget-list://today/$id/150/152/$contextLink"))
-            val factory = widgetListFactory(context, adapter)
-            factory.onDataSetChanged()
-            if (Instant.now().atOffset(campusZone).toLocalTime().hour != 23 ||
-                Instant.now().atOffset(campusZone).toLocalTime().minute != 59) {
-                check(factory.count == 8 && factory.getViewAt(2) != null)
-            }
             check(WidgetUpdateManager.await(false) {
                 WidgetUpdateManager.refresh(context)
                 WidgetUpdateManager.store(context).suspendVerification()
                 true
             })
-            check(factory.count == 0 && factory.getViewAt(0) == null)
-            factory.onDestroy()
         } finally {
             host.deleteAppWidgetId(id)
             WidgetUpdateManager.await(Unit) {
@@ -426,5 +435,16 @@ class WidgetInstrumentation : Instrumentation() {
             exam("e3", "数学建模", "实验楼 118", "2026-12-08T06:00:00Z", "2026-12-08T08:00:00Z"),
         )))
         private val sample = JSONObject().put("timetable", timetable).put("exams", exams)
+        // Two courses that are both still ahead at [now], to check the gaps of a widget that
+        // holds fewer rows than it fits.
+        private val twoCourseToday = JSONObject(sample.toString()).apply {
+            getJSONObject("timetable").getJSONArray("terms").getJSONObject(0).put(
+                "courses",
+                JSONArray(listOf(
+                    course("b", "计算机网络", "信息楼 205", 1, 3, 4, 0),
+                    course("c", "编译技术", "教学楼 204", 1, 5, 6, 2)
+                ))
+            )
+        }
     }
 }

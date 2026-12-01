@@ -26,23 +26,55 @@ internal data class WidgetSize(val width: Int, val height: Int) {
     val usableHeight get() = height.coerceAtMost(720)
 }
 
-internal data class WidgetListSize(val rows: Int, val rowHeight: Int)
+/**
+ * Rows drawn directly in the widget. [gap] is used above the first row and between rows;
+ * whatever is left over stays below the last row.
+ */
+internal data class WidgetStack(val rows: Int, val rowHeight: Int, val gap: Int)
 
 internal object WidgetSizePolicy {
-    const val LIST_VERTICAL_INSETS = 36
+    const val VERTICAL_INSETS = 36
+
+    /** widget_course_wide: 17dp name + 14dp room. */
+    const val TWO_LINE_ROW = 31
+
+    /** widget_course_small and widget_exam_wide: 17dp name + 14dp time + 14dp room. */
+    const val THREE_LINE_ROW = 45
+
+    /** Upper bound for the row gap when a widget holds fewer rows than its height allows. */
+    const val MAX_ROW_GAP = 16
 
     fun wide(size: WidgetSize) = size.width >= 250
     fun tall(size: WidgetSize) = size.height >= 110
     fun weekFits(size: WidgetSize) = size.width >= 238 && size.height >= 350
 
-    fun list(kind: WidgetKind, size: WidgetSize, fontScale: Float): WidgetListSize {
-        val wide = wide(size)
-        val available = (size.usableHeight - LIST_VERTICAL_INSETS).coerceAtLeast(1)
-        val desired = if (kind == WidgetKind.TODAY && wide) 3 else 2
-        val minimum = ((if (kind == WidgetKind.TODAY && wide) 31 else 45) *
+    private fun twoLines(kind: WidgetKind, size: WidgetSize) = kind == WidgetKind.TODAY && wide(size)
+
+    fun rowContent(kind: WidgetKind, size: WidgetSize) = if (twoLines(kind, size)) TWO_LINE_ROW else THREE_LINE_ROW
+
+    private fun available(size: WidgetSize) = (size.usableHeight - VERTICAL_INSETS).coerceAtLeast(1)
+
+    fun capacity(kind: WidgetKind, size: WidgetSize, fontScale: Float): Int {
+        val twoLines = twoLines(kind, size)
+        val desired = if (twoLines) 3 else 2
+        val minimum = ((if (twoLines) TWO_LINE_ROW else THREE_LINE_ROW) *
             fontScale.coerceIn(1f, 1.35f)).roundToInt()
-        val rows = (available / minimum).coerceIn(1, desired)
-        return WidgetListSize(rows, available / rows)
+        return (available(size) / minimum).coerceIn(1, desired)
+    }
+
+    /**
+     * A row keeps its content height and the space left over is split into equal gaps, so the
+     * first course is not glued to the header and neighbouring courses stay close together.
+     * When a widget shows fewer rows than it could hold, the gap stops growing and the rest of
+     * the height stays empty below the last row instead of pulling the rows apart.
+     */
+    fun stack(kind: WidgetKind, size: WidgetSize, fontScale: Float, count: Int): WidgetStack {
+        val rows = count.coerceIn(0, capacity(kind, size, fontScale))
+        val content = rowContent(kind, size)
+        if (rows == 0) return WidgetStack(0, content, 0)
+        val even = ((available(size) - rows * content) / (rows + 1)).coerceAtLeast(0)
+        val gap = even.coerceAtMost(MAX_ROW_GAP)
+        return WidgetStack(rows, content + gap, gap)
     }
 
     fun choices(options: Bundle, fallback: WidgetSize): List<WidgetSize> {

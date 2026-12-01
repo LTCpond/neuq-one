@@ -16,11 +16,8 @@ internal fun campusDay(now: Instant): LocalDate = now.atOffset(campusZone).toLoc
 internal class WidgetSnapshotStore(directory: File) {
     private val file = AtomicFile(File(directory, "widget-snapshot.json"))
 
-    // All callers use WidgetUpdateManager's serial executor, including collection reads.
+    // All callers use WidgetUpdateManager's serial executor.
     private var state: JSONObject = read()
-    @Volatile
-    var visibleLink: String? = state.takeIf { it.optBoolean("verified") }?.optString("link")
-        private set
 
     init {
         // Remove the balance from snapshots left by earlier development builds.
@@ -73,7 +70,6 @@ internal class WidgetSnapshotStore(directory: File) {
     fun clear() {
         // Fail closed in memory even if the storage volume is temporarily unwritable.
         state = empty()
-        visibleLink = null
         file.delete()
     }
 
@@ -103,7 +99,6 @@ internal class WidgetSnapshotStore(directory: File) {
             output.write(bytes)
             file.finishWrite(output)
             state = next
-            visibleLink = next.takeIf { it.optBoolean("verified") }?.optString("link")
         } catch (error: Exception) {
             file.failWrite(output)
             throw error
@@ -215,12 +210,17 @@ internal class WidgetData(snapshot: JSONObject?, val now: Instant = Instant.now(
         it.getLong("start") < dayEnd.toEpochMilli() && it.getLong("end") > dayStart.toEpochMilli()
     }
     val hasExamToday = todayExams.isNotEmpty()
-    val todayCourses = todaySchedule()
-    private val lastCourseEnd = todayCourses.maxOfOrNull {
-        if (it.optInt("examCount") > 0) minOf(Instant.ofEpochMilli(it.getLong("end")), dayEnd)
-        else dayStart.plusSeconds(it.getInt("to") * 60L)
-    }
+    private val schedule = todaySchedule()
+    /** Today's courses and merged exams that have not ended yet; finished ones drop out. */
+    val todayCourses = schedule.filter { now < it.endsAt() }
+    private val lastCourseEnd = schedule.maxOfOrNull { it.endsAt() }
     val todayCoursesEnded = lastCourseEnd?.let { now >= it } ?: false
+    private val nextCourseEnd = schedule.map { it.endsAt() }.filter { it > now }.minOrNull()
+
+    /** End of a course or of a merged exam entry, clamped to today. */
+    private fun JSONObject.endsAt(): Instant =
+        if (optInt("examCount") > 0) minOf(Instant.ofEpochMilli(getLong("end")), dayEnd)
+        else dayStart.plusSeconds(getInt("to") * 60L)
 
     fun JSONObject.start(): LocalDate = LocalDate.parse(getString("start"))
     fun JSONObject.monday(): LocalDate = start().let { it.minusDays(it.dayOfWeek.value - 1L) }
@@ -282,7 +282,8 @@ internal class WidgetData(snapshot: JSONObject?, val now: Instant = Instant.now(
 
     fun nextUpdate(includeToday: Boolean, includeExams: Boolean, includeWeek: Boolean = false): Long {
         val midnight = today.plusDays(1).atStartOfDay().toInstant(campusZone).toEpochMilli()
-        val courseEnd = lastCourseEnd?.takeIf { includeToday && !todayCoursesEnded }?.toEpochMilli()
+        // Refresh at the end of every remaining course so finished ones drop out on time.
+        val courseEnd = if (includeToday) nextCourseEnd?.toEpochMilli() else null
         val examBoundary = if (includeExams || showExams && (includeToday || includeWeek)) exams.asSequence()
             .flatMap { sequenceOf(it.getLong("start"), it.getLong("end")) }
             .filter { it > now.toEpochMilli() }.minOrNull() else null
