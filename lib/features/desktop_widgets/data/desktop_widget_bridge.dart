@@ -16,17 +16,56 @@ import '../../exams/data/local_exams.dart';
 import '../../exams/domain/exam.dart';
 import '../../timetable/data/local_timetable.dart';
 import '../../timetable/data/schedule_providers.dart';
+import '../../timetable/data/timetable_appearance_preferences.dart';
 import '../../timetable/domain/course_colors.dart';
 import '../../timetable/domain/course_period_span.dart';
 import '../../timetable/domain/schedule.dart';
 import '../../timetable/domain/schedule_grid.dart';
 import '../../timetable/domain/timetable.dart';
+import '../../timetable/domain/timetable_appearance.dart';
 import '../../timetable/presentation/timetable_palette.dart';
+import 'widget_appearance_preferences.dart';
 
 const desktopWidgetChannel = MethodChannel('org.neuqone.neuq_one/widgets');
 bool get supportsDesktopWidgets => !kIsWeb && Platform.isAndroid;
 
 const _bridgeTimeout = Duration(seconds: 6);
+
+// The preview waits for the same write that refreshes installed widgets. None
+// of these device preferences depend on the current account or its lease.
+typedef DesktopWidgetAppearance = ({
+  int? cornerRadius,
+  int? fontSize,
+  bool centerVertically,
+  bool centerHorizontally,
+  bool showGridLines,
+});
+
+final desktopWidgetAppearanceProvider =
+    FutureProvider.autoDispose<DesktopWidgetAppearance?>((ref) async {
+      final syncTimetable = await ref.watch(widgetTimetableSyncProvider.future);
+      if (!ref.mounted) return null;
+      final layout = syncTimetable
+          ? await ref.watch(timetableAppearanceProvider.future)
+          : TimetableAppearance.defaults;
+      if (!ref.mounted) return null;
+      await desktopWidgetChannel
+          .invokeMethod<void>('setAppearance', {
+            'cornerRadius': layout.cornerRadius,
+            'fontSize': layout.fontSize,
+            'centerVertically': layout.centerVertically,
+            'centerHorizontally': layout.centerHorizontally,
+            'showGridLines': layout.showGridLines,
+          })
+          .timeout(_bridgeTimeout);
+      return (
+        cornerRadius: layout.cornerRadius,
+        fontSize: layout.fontSize,
+        centerVertically: layout.centerVertically,
+        centerHorizontally: layout.centerHorizontally,
+        showGridLines: layout.showGridLines,
+      );
+    }, retry: (count, _) => count < 2 ? Duration(seconds: 1 << count) : null);
 
 final desktopWidgetSyncProvider = Provider<void>((ref) {
   if (!supportsDesktopWidgets) return;

@@ -1,9 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/widgets/screen.dart';
 import '../data/desktop_widget_bridge.dart';
+import '../data/widget_appearance_preferences.dart';
 
 const _layouts = [
   (
@@ -33,15 +36,16 @@ const _layouts = [
   ),
 ];
 
-class DesktopWidgetsPage extends StatefulWidget {
+class DesktopWidgetsPage extends ConsumerStatefulWidget {
   const DesktopWidgetsPage({super.key});
 
   @override
-  State<DesktopWidgetsPage> createState() => _DesktopWidgetsPageState();
+  ConsumerState<DesktopWidgetsPage> createState() => _DesktopWidgetsPageState();
 }
 
-class _DesktopWidgetsPageState extends State<DesktopWidgetsPage> {
+class _DesktopWidgetsPageState extends ConsumerState<DesktopWidgetsPage> {
   int _revision = 0;
+  bool _saving = false;
   Brightness? _brightness;
   late final AppLifecycleListener _lifecycle = AppLifecycleListener(
     onResume: _reload,
@@ -67,7 +71,26 @@ class _DesktopWidgetsPageState extends State<DesktopWidgetsPage> {
     }
   }
 
-  void _reload() => setState(() => _revision++);
+  void _reload() {
+    if (ref.read(desktopWidgetAppearanceProvider).hasError) {
+      ref.invalidate(desktopWidgetAppearanceProvider);
+    }
+    setState(() => _revision++);
+  }
+
+  Future<void> _save(bool enabled) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await ref
+          .read(widgetTimetableSyncProvider.notifier)
+          .setSyncTimetable(enabled);
+    } on Object {
+      if (mounted) showMessage(context, '未能保存小组件设置，请重试');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -89,37 +112,71 @@ class _DesktopWidgetsPageState extends State<DesktopWidgetsPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final appearance = ref.watch(desktopWidgetAppearanceProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('桌面小组件')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
+          DataPanel(
+            value: ref.watch(widgetTimetableSyncProvider),
+            retry: () => ref.invalidate(widgetTimetableSyncProvider),
+            builder: (enabled) => Card(
+              clipBehavior: Clip.antiAlias,
+              child: SwitchListTile(
+                title: const Text('同步课表外观'),
+                subtitle: const Text('周课表同步圆角、字号、文字对齐和网格线，格子高度自动适应桌面'),
+                value: enabled,
+                onChanged: _saving ? null : _save,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (appearance.hasError)
+            StatePanel(
+              '小组件外观同步失败',
+              '桌面暂时保留上次的外观。',
+              icon: Icons.sync_problem_outlined,
+              action: OutlinedButton(
+                onPressed: () =>
+                    ref.invalidate(desktopWidgetAppearanceProvider),
+                child: const Text('重试'),
+              ),
+            ),
           Text(
             '预览使用已同步的本机数据。',
             style: TextStyle(color: colors.onSurfaceVariant),
           ),
-          for (final layout in _layouts) ...[
-            const SizedBox(height: 18),
-            Text(layout.title, style: theme.textTheme.titleMedium),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final variant in layout.variants)
-                  _DesktopPreview(
-                    key: ValueKey((layout.kind, variant.label, _revision)),
-                    label: variant.label,
-                    width: variant.width,
-                    height: variant.height,
-                    load: () => _preview({
-                      'kind': layout.kind,
-                      'width': variant.width,
-                      'height': variant.height,
-                    }),
-                  ),
-              ],
-            ),
-          ],
+          if (!appearance.hasValue && !appearance.hasError)
+            const LinearProgressIndicator()
+          else
+            for (final layout in _layouts) ...[
+              const SizedBox(height: 18),
+              Text(layout.title, style: theme.textTheme.titleMedium),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final variant in layout.variants)
+                    _DesktopPreview(
+                      key: ValueKey((
+                        layout.kind,
+                        variant.label,
+                        _revision,
+                        appearance.value,
+                      )),
+                      label: variant.label,
+                      width: variant.width,
+                      height: variant.height,
+                      load: () => _preview({
+                        'kind': layout.kind,
+                        'width': variant.width,
+                        'height': variant.height,
+                      }),
+                    ),
+                ],
+              ),
+            ],
         ],
       ),
     );

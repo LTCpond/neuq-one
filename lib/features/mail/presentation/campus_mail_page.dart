@@ -837,12 +837,12 @@ class _MailboxState extends State<_Mailbox> {
               bottom: 0,
               start: 0,
               width: split ? listWidth : constraints.maxWidth,
-              child: ExcludeFocus(
-                excluding: coveringList,
-                child: ExcludeSemantics(
-                  excluding: coveringList,
-                  child: mailbox,
-                ),
+              // The glass reader is transparent. Keep the inbox state offstage
+              // while reading on phones, and show both panes on wide screens.
+              child: Visibility(
+                visible: !coveringList,
+                maintainState: true,
+                child: mailbox,
               ),
             ),
             PositionedDirectional(

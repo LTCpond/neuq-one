@@ -27,6 +27,11 @@ class WidgetDataBridge(private val activity: Activity, messenger: BinaryMessenge
         }
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "setAppearance" -> perform(result) {
+                    val style = WidgetStyle.from(requireNotNull(call.arguments as? Map<*, *>))
+                    if (WidgetStyleStore(context).update(style)) WidgetUpdateManager.refresh(context)
+                    null
+                }
                 "verify" -> perform(result) {
                     val owner = call.argument<String>("owner")
                     val discard = call.argument<Boolean>("discard") == true

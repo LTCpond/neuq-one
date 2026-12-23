@@ -50,6 +50,8 @@ Drift 使用以身份派生标识区分的 SQLite 文件保存学期、课表、
 
 Flutter 监听当前账号的本地课表、考试和设置，通过 MethodChannel 传递分段快照、冲突摘要及周课表的绘制位置。Kotlin 校验当前身份和写入租约，用 `AtomicFile` 保存快照。Android 的 `AppWidgetProvider` 和 RemoteViews 可在 Flutter 进程未运行时读取已确认的快照。组件与 App 内预览使用同一原生渲染器。[尺寸、刷新与验收](android-widgets.md)
 
+小组件使用默认样式，深浅色由 Android 系统决定。Riverpod 根据「同步课表外观」开关，通过同一通道的 `setAppearance` 传递周课表排版设置或默认值。Android 在串行队列里单独保存到 `desktop-widget-appearance`，仅在配置变化时刷新桌面。预览等待外观写入完成。退出账号后清理课程、考试和选周状态，保留本机的外观偏好。
+
 ## 公共数据与应用更新
 
 空教室和静态资源各使用独立的 Azure 主源和 Cloudflare Pages 备用源。公共客户端负责超时、响应大小、内容校验、源切换及条件请求，数据层负责保存和恢复已校验的缓存。公开请求无需学校会话。空教室的楼层与节次筛选在客户端领域层读取已校验快照，不新增请求，也不改变 JSON 结构与缓存。[接口、地址与缓存](public-data.md)

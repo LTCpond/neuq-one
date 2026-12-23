@@ -5,14 +5,23 @@ import android.app.Instrumentation
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.os.Parcel
 import android.util.SizeF
+import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.RemoteViews
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,13 +33,16 @@ import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
+import kotlin.math.abs
 
 class WidgetInstrumentation : Instrumentation() {
     private var assertHost = false
+    private var styleCheckpoint: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         assertHost = arguments?.getString("host") == "true"
+        styleCheckpoint = arguments?.getString("styleCheckpoint")
         start()
     }
 
@@ -44,12 +56,14 @@ class WidgetInstrumentation : Instrumentation() {
             instanceOptions()
             providerRegistration()
             rendererPreviews()
+            launcherCourseLayout()
+            appearanceAndRestart()
             serialQueue()
             if (assertHost) hostBinding()
         }
         val report = Bundle().apply {
             putString("stream", outcome.fold(
-                { "\nWidget checks passed (snapshot, timetable, exam and course clocks, sizing, launcher registration, Light/Dark RemoteViews, queue${if (assertHost) " and host binding" else ""}).\n" },
+                { "\nWidget checks passed (snapshot, timetable, exam and course clocks, sizing, launcher registration, Light/Dark RemoteViews, appearance, queue${if (assertHost) " and host binding" else ""}).\n" },
                 { error -> StringWriter().apply { error.printStackTrace(PrintWriter(this)) }.toString() }
             ))
         }
@@ -285,7 +299,7 @@ class WidgetInstrumentation : Instrumentation() {
                     else -> now
                 }
                 val data = WidgetData(if (label.startsWith("today-two")) twoCourseToday else sample, instant)
-                val views = WidgetRenderer(context).render(kind, 0, size, data, null, null)
+                val views = WidgetRenderer(context, WidgetStyle()).render(kind, 0, size, data, null, null)
                 var bitmap: Bitmap? = null
                 var error: Throwable? = null
                 runOnMainSync {
@@ -309,12 +323,210 @@ class WidgetInstrumentation : Instrumentation() {
                 error?.let { throw IllegalStateException("$theme/$label", it) }
                 val image = checkNotNull(bitmap)
                 try {
+                    val pixel = image.getPixel(image.width / 2, image.height / 2)
                     check(image.getPixel(image.width / 2, 4) == context.getColor(R.color.widget_surface))
+                    check(Color.alpha(pixel) == 255)
                     File(output, "$theme-$label.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                 } finally {
                     image.recycle()
                 }
             }
+        }
+    }
+
+    private fun launcherCourseLayout() {
+        val courses = listOf(
+            course("first", "课程甲", "教学楼", 3, 3, 4, 1),
+            course("second", "课程乙", "实验楼", 3, 5, 8, 3),
+            course("last", "课程甲", "教学楼", 4, 11, 12, 1),
+            course("other", "课程丙", "实验楼", 5, 5, 6, 2)
+        )
+        val snapshot = JSONObject(sample.toString()).apply {
+            getJSONObject("timetable").getJSONArray("terms").getJSONObject(0).put("courses", JSONArray(courses))
+        }
+        val data = WidgetData(snapshot, Instant.parse("2026-12-02T01:00:00Z"))
+        for (dark in listOf(false, true)) {
+            val context = targetContext.createConfigurationContext(Configuration(targetContext.resources.configuration).apply {
+                val mode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+                uiMode = uiMode and Configuration.UI_MODE_NIGHT_MASK.inv() or mode
+            })
+            val color = if (dark) 2 else 0
+            val renderer = WidgetRenderer(context, WidgetStyle())
+            val week = renderer.render(WidgetKind.WEEK, 0, WidgetSize(304, 456), data, null, null)
+            // A launcher can measure the same RemoteViews taller or shorter than its reported size.
+            for (height in listOf(456, 560, 660, 380)) {
+                checkHosted(context, week, WidgetSize(353, height)) { host ->
+                    val grid = host.findViewById<ViewGroup>(R.id.widget_week_grid)
+                    val periods = grid.getChildAt(0).findViewById<ViewGroup>(R.id.widget_periods)
+                    val gap = WidgetAppearance(context).dp(1)
+                    val bottoms = mutableMapOf<Int, Int>()
+                    for (course in courses) {
+                        val day = course.getInt("day")
+                        val blocks = grid.getChildAt(day).findViewById<ViewGroup>(R.id.widget_courses)
+                        val block = (0 until blocks.childCount).map { blocks.getChildAt(it) }.single {
+                            it.findViewById<TextView>(R.id.widget_course_name).text == course.getString("name")
+                        }
+                        val card = block.findViewById<View>(R.id.widget_week_course_click)
+                        val bounds = Rect(0, 0, card.width, card.height)
+                        grid.offsetDescendantRectToMyCoords(card, bounds)
+                        val start = periods.getChildAt(course.getInt("first")).top
+                        val end = periods.getChildAt(course.getInt("last") - 1).bottom
+                        // Weighted rows can differ by a few pixels from a single proportional span.
+                        check(abs(bounds.top - start - gap) <= 3 && abs(bounds.bottom - end + gap) <= 3) {
+                            "height=$height, expected $start..$end with insets, got ${bounds.top}..${bounds.bottom}"
+                        }
+                        val previous = bottoms.put(day, bounds.bottom)
+                        check(previous == null || bounds.top > previous) { "Adjacent courses touch at height=$height" }
+                        val fill = card.findViewById<View>(R.id.widget_course_background)
+                        checkFill(fill, course.getJSONArray("colors").getLong(color).toInt())
+                    }
+                    if (height == 560 && !dark) saveHostedPreview(host, "resized-week")
+                }
+            }
+            for (width in listOf(150, 304)) {
+                val size = WidgetSize(width, 152)
+                val today = renderer.render(WidgetKind.TODAY, 0, size, data, null, null)
+                checkHosted(context, today, size) { host ->
+                    val rows = host.findViewById<ViewGroup>(R.id.widget_static)
+                    check(rows.childCount == 2)
+                    data.todayCourses.forEachIndexed { index, course ->
+                        val stripe = rows.getChildAt(index).findViewById<View>(R.id.widget_course_stripe)
+                        checkFill(stripe, course.getJSONArray("colors").getLong(color + 1).toInt())
+                    }
+                    if (width == 304 && !dark) saveHostedPreview(host, "matching-today")
+                }
+            }
+        }
+    }
+
+    private fun appearanceAndRestart() = withTempStore { folder ->
+        // Exercise persisted settings in a test-only namespace, including across adb reboot.
+        val context = object : ContextWrapper(targetContext) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences("test-$name", mode)
+        }
+        val store = WidgetStyleStore(context)
+        val custom = WidgetStyle.from(mapOf(
+            "cornerRadius" to 20, "fontSize" to 22,
+            "centerHorizontally" to true, "centerVertically" to true, "showGridLines" to false
+        ))
+        check(custom.courseSp == 13f && custom.courseShape == R.drawable.widget_course_radius_10)
+        check(WidgetStyle(fontSize = 8).courseSp == 8f)
+        check(WidgetStyle(cornerRadius = 0).courseShape == R.drawable.widget_course_radius_0)
+        check(WidgetStyle.from(mapOf("fontSize" to 27, "cornerRadius" to -1)) == WidgetStyle())
+        if (styleCheckpoint == "read") check(store.read() == custom)
+        store.update(WidgetStyle())
+        check(store.update(custom) && !store.update(custom))
+        // A saved theme flag from an older build must not change the widget.
+        check(context.getSharedPreferences("desktop-widget-appearance", Context.MODE_PRIVATE)
+            .edit().putBoolean("glass", true).commit())
+        check(!store.update(custom))
+        val snapshot = WidgetSnapshotStore(folder)
+        val lease = snapshot.confirm("c".repeat(64))
+        snapshot.update(lease, "timetable", timetable.toString())
+        snapshot.confirm("b".repeat(64))
+        WidgetConfigStore(context).resetSelections()
+        check(snapshot.snapshot()?.has("timetable") == false)
+        snapshot.clear()
+        check(WidgetStyleStore(context).read() == custom)
+
+        val size = WidgetSize(304, 456)
+        val data = WidgetData(sample, now)
+        val views = WidgetRenderer(context).render(WidgetKind.WEEK, 0, size, data, null, null)
+        val classic = WidgetRenderer(context, WidgetStyle()).render(WidgetKind.WEEK, 0, size, data, null, null)
+        for (height in listOf(380, 560)) {
+            val measured = WidgetSize(353, height)
+            var cardHeight = 0
+            checkHosted(context, views, measured) { host ->
+                val grid = host.findViewById<ViewGroup>(R.id.widget_week_grid)
+                val day = grid.getChildAt(1)
+                check(day.findViewById<View>(R.id.widget_column_border).visibility == View.INVISIBLE)
+                check(day.findViewById<View>(R.id.widget_period_border).visibility == View.INVISIBLE)
+                check(host.findViewById<View>(R.id.widget_days)
+                    .findViewById<View>(R.id.widget_column_border).visibility == View.INVISIBLE)
+                val card = day.findViewById<ViewGroup>(R.id.widget_week_course_click)
+                cardHeight = card.height
+                val name = card.findViewById<TextView>(R.id.widget_course_name)
+                check(name.visibility == View.VISIBLE && name.lineCount > 0)
+                val expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13f, context.resources.displayMetrics)
+                check(abs(name.textSize - expected) <= 1f)
+                val text = card.findViewById<ViewGroup>(R.id.widget_course_text)
+                val bottom = (0 until text.childCount).map { text.getChildAt(it) }
+                    .last { it.visibility == View.VISIBLE }.bottom
+                check(abs(name.top - (text.height - bottom)) <= 1)
+                check(abs(name.layout.getLineLeft(0) + name.layout.getLineRight(0) - name.width) <= 2)
+                val fill = card.findViewById<ImageView>(R.id.widget_course_background)
+                check(fill.imageAlpha == 255)
+                if (height == 560) saveHostedPreview(host, "customized-week")
+            }
+            checkHosted(context, classic, measured) { host ->
+                check(host.findViewById<View>(R.id.widget_week_course_click).height == cardHeight)
+                check(host.findViewById<View>(R.id.widget_period_border).visibility == View.VISIBLE)
+            }
+        }
+        val small = WidgetSize(238, 350)
+        val onePeriod = JSONObject(sample.toString()).apply {
+            getJSONObject("timetable").getJSONArray("terms").getJSONObject(0).put("courses",
+                JSONArray(listOf(course("short", "计算机科学与技术导论", "实验楼 201", 1, 1, 1, 1))))
+        }
+        val shortViews = WidgetRenderer(context).render(WidgetKind.WEEK, 0, small,
+            WidgetData(onePeriod, now), null, null)
+        checkHosted(context, shortViews, small) { host ->
+            val name = host.findViewById<TextView>(R.id.widget_course_name)
+            check(name.visibility == View.VISIBLE && name.lineCount == 1)
+            check(name.layout.getLineBottom(0) <= name.height)
+            check(host.findViewById<View>(R.id.widget_course_room).visibility == View.GONE)
+        }
+        if (styleCheckpoint != "write") {
+            store.update(WidgetStyle())
+            check(WidgetStyleStore(context).read() == WidgetStyle())
+        }
+    }
+
+    private fun checkHosted(context: Context, views: RemoteViews, size: WidgetSize, verify: (ViewGroup) -> Unit) {
+        val parcel = Parcel.obtain()
+        val delivered = try {
+            views.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            RemoteViews.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
+        }
+        var error: Throwable? = null
+        runOnMainSync {
+            runCatching {
+                val host = FrameLayout(context)
+                val view = delivered.apply(context, host)
+                host.addView(view)
+                delivered.reapply(context, view)
+                val look = WidgetAppearance(context)
+                fun exact(dp: Int) = View.MeasureSpec.makeMeasureSpec(look.dp(dp), View.MeasureSpec.EXACTLY)
+                host.measure(exact(size.width), exact(size.height))
+                host.layout(0, 0, host.measuredWidth, host.measuredHeight)
+                verify(host)
+            }.onFailure { error = it }
+        }
+        error?.let { throw it }
+    }
+
+    private fun saveHostedPreview(host: View, name: String) = withImage(host) { image ->
+        File(targetContext.filesDir, "widget-test-previews/$name.png").outputStream().use {
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private fun checkFill(view: View, expected: Int) = withImage(view) { image ->
+        val actual = image.getPixel(image.width / 2, image.height / 2)
+        check(actual == expected) { "Expected ${expected.toUInt().toString(16)}, got ${actual.toUInt().toString(16)}" }
+    }
+
+    private fun withImage(view: View, checkImage: (Bitmap) -> Unit) {
+        val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        try {
+            view.draw(Canvas(image))
+            checkImage(image)
+        } finally {
+            image.recycle()
         }
     }
 

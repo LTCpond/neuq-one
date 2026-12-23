@@ -2,11 +2,16 @@ package org.neuqone.neuq_one.widgets
 
 import android.content.Context
 import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.AlignmentSpan
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -24,7 +29,10 @@ internal class WidgetAppearance(private val context: Context) {
     fun color(resource: Int) = context.getColor(resource)
 }
 
-internal class WidgetRenderer(private val context: Context) {
+internal class WidgetRenderer(
+    private val context: Context,
+    private val style: WidgetStyle = WidgetStyleStore(context).read()
+) {
     private val look = WidgetAppearance(context)
 
     fun render(
@@ -34,9 +42,16 @@ internal class WidgetRenderer(private val context: Context) {
         WidgetKind.TODAY -> today(id, size, data, link)
         WidgetKind.WEEK -> week(id, size, data, selectedWeek, link)
         WidgetKind.EXAMS -> exams(id, size, data, link)
+    }.apply {
+        // Reset the background even when the launcher reuses a previous installation's view.
+        setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_surface)
     }
 
     private fun views(layout: Int) = RemoteViews(context.packageName, layout)
+
+    private fun gridViews(layout: Int, border: Int = R.id.widget_column_border) = views(layout).apply {
+        if (!style.showGridLines) setViewVisibility(border, View.INVISIBLE)
+    }
 
     private fun today(id: Int, size: WidgetSize, data: WidgetData, link: String?): RemoteViews {
         val teachingWeek = data.currentWeek()
@@ -75,8 +90,8 @@ internal class WidgetRenderer(private val context: Context) {
             text(R.id.widget_course_room, course.getString("room").ifBlank { "地点待定" })
             text(R.id.widget_course_time, "${clock(course.getInt("from"))}–${clock(course.getInt("to"))}")
             val colors = course.getJSONArray("colors")
-            val color = if (exam) 1 else 0
-            themedColor(R.id.widget_course_stripe, "setColorFilter", colors.getLong(color).toInt(), colors.getLong(color + 2).toInt())
+            // Match the leading stripe in the app's CourseTile.
+            courseFill(R.id.widget_course_stripe, R.drawable.widget_pill, colors.getLong(1).toInt(), colors.getLong(3).toInt())
             if (exam) themedColor(R.id.widget_course_badge, "setTextColor", colors.getLong(1).toInt(), colors.getLong(3).toInt())
             open(R.id.widget_row_click, id, link, if (exam) WidgetNavigation.EXAM else WidgetNavigation.COURSE,
                 course.getString("id"))
@@ -204,17 +219,17 @@ internal class WidgetRenderer(private val context: Context) {
 
             removeAllViews(R.id.widget_days)
             removeAllViews(R.id.widget_week_grid)
-            addView(R.id.widget_days, views(R.layout.widget_week_month).apply { text(R.id.widget_month, "${monday.monthValue}月") })
+            addView(R.id.widget_days, gridViews(R.layout.widget_week_month).apply { text(R.id.widget_month, "${monday.monthValue}月") })
             val periods = data.timetable!!.getJSONArray("periods")
-            addView(R.id.widget_week_grid, views(R.layout.widget_week_periods).apply {
+            addView(R.id.widget_week_grid, gridViews(R.layout.widget_week_periods).apply {
                 repeat(12) { index ->
-                    addView(R.id.widget_periods, views(R.layout.widget_week_period).apply {
+                    addView(R.id.widget_periods, gridViews(R.layout.widget_week_period, R.id.widget_period_border).apply {
                         text(R.id.widget_period_number, (index + 1).toString())
                         text(R.id.widget_period_time, clock(periods.getJSONArray(index).getInt(0)))
                     })
                 }
             })
-            val height = size.height.coerceAtMost(720) - 120
+            val estimatedHeight = size.usableHeight - 120
             val columnWidth = (size.width - 48) / 7
             for (day in 1..7) {
                 val date = monday.plusDays(day - 1L)
@@ -222,12 +237,12 @@ internal class WidgetRenderer(private val context: Context) {
                 val examDay = data.weekExamDay(date)
                 val items = examDay?.getJSONArray("items")?.objects() ?: data.courses(week, day)
                 addView(R.id.widget_days, weekDay(date, today, examDay?.optBoolean("supplement") == true, id, link))
-                addView(R.id.widget_week_grid, weekColumn(items, height, columnWidth, today, id, link, data, date))
+                addView(R.id.widget_week_grid, weekColumn(items, estimatedHeight, columnWidth, today, id, link, data, date))
             }
         }
 
     private fun weekDay(date: LocalDate, today: Boolean, supplement: Boolean, id: Int, link: String?) =
-        views(R.layout.widget_week_day).apply {
+        gridViews(R.layout.widget_week_day).apply {
         text(R.id.widget_day_name, if (supplement) "${weekday(date.dayOfWeek.value)}·" else weekday(date.dayOfWeek.value))
         text(R.id.widget_day_number, date.dayOfMonth.toString())
         if (today) {
@@ -242,26 +257,33 @@ internal class WidgetRenderer(private val context: Context) {
     }
 
     private fun weekColumn(
-        courses: List<JSONObject>, height: Int, width: Int, today: Boolean, id: Int, link: String?,
+        courses: List<JSONObject>, estimatedHeight: Int, width: Int, today: Boolean, id: Int, link: String?,
         data: WidgetData, date: LocalDate
     ) =
-        views(R.layout.widget_week_column).apply {
+        gridViews(R.layout.widget_week_column).apply {
             if (today) highlight()
-            repeat(12) { addView(R.id.widget_periods, views(R.layout.widget_week_cell)) }
+            repeat(12) { addView(R.id.widget_periods, gridViews(R.layout.widget_week_cell, R.id.widget_period_border)) }
             for (block in placeBlocks(courses)) {
                 val course = block.course
                 val left = width * block.lane / block.lanes + 1
                 val right = width - width * (block.lane + 1) / block.lanes + 1
-                val top = (height * course.gridStart() / 12).roundToInt() + 1
-                val bottom = height - (height * course.gridEnd() / 12).roundToInt() + 1
+                val end = course.gridEnd()
+                val span = end - course.gridStart()
                 val examCount = course.optInt("examCount")
                 val conflict = course.optInt("conflicts") > 0 || examCount > 1
                 val palette = if (examCount > 0) {
                     data.examColors(data.now.toEpochMilli() >= course.getLong("examEnd")) ?: continue
                 } else course.getJSONArray("colors")
                 addView(R.id.widget_courses, views(R.layout.widget_week_course).apply {
-                    setViewPadding(R.id.widget_course_position, look.dp(left), look.dp(top), look.dp(right), look.dp(bottom))
-                    themedColor(R.id.widget_course_background, "setColorFilter", palette.getLong(0).toInt(), palette.getLong(2).toInt())
+                    // The launcher may measure a different height than it reported. The outer
+                    // layout ends at end/12 of the real grid, the bottom-aligned card fills
+                    // span/end of that space. This also works for fractional exam periods.
+                    setFloat(R.id.widget_course_end, "setWeightSum", (12 / end).toFloat())
+                    setFloat(R.id.widget_course_span, "setWeightSum", (end / span).toFloat())
+                    setViewPadding(R.id.widget_course_position, look.dp(left), look.dp(1), look.dp(right), look.dp(1))
+                    val courseStyle = if (examCount == 0) style else WidgetStyle()
+                    courseFill(R.id.widget_course_background, courseStyle.courseShape,
+                        palette.getLong(0).toInt(), palette.getLong(2).toInt())
                     for (view in listOf(R.id.widget_course_name, R.id.widget_course_room)) {
                         themedColor(view, "setTextColor", palette.getLong(1).toInt(), palette.getLong(3).toInt())
                     }
@@ -274,21 +296,8 @@ internal class WidgetRenderer(private val context: Context) {
                     }
                     val room = course.getString("room")
                     val contentWidth = look.dp(width) - look.dp(left) - look.dp(right) - 2 * look.dp(1)
-                    val contentHeight = look.dp(height) - look.dp(top) - look.dp(bottom) - look.dp(3)
-                    val subjectText = measureBlockText(name, 10f, true, contentWidth)
-                    val roomText = room.takeIf { it.isNotBlank() }?.let { measureBlockText(it, 9f, false, contentWidth) }
-                    val reservedRoomHeight = roomText?.getLineBottom(0) ?: 0
-                    val nameLines = fullLines(subjectText, contentHeight - reservedRoomHeight)
-                        .takeIf { it > 0 } ?: fullLines(subjectText, contentHeight)
-                    val roomLines = roomText?.let {
-                        fullLines(it, contentHeight - if (nameLines > 0) subjectText.getLineBottom(nameLines - 1) else 0)
-                    } ?: 0
-                    if (nameLines > 0) setInt(R.id.widget_course_name, "setMaxLines", nameLines)
-                    else setViewVisibility(R.id.widget_course_name, View.GONE)
-                    if (roomLines > 0) setInt(R.id.widget_course_room, "setMaxLines", roomLines)
-                    else setViewVisibility(R.id.widget_course_room, View.GONE)
-                    text(R.id.widget_course_name, name)
-                    text(R.id.widget_course_room, room)
+                    val contentHeight = (look.dp(estimatedHeight) * span / 12).roundToInt() - look.dp(5)
+                    courseText(courseStyle, name, room, contentWidth, contentHeight)
                     setContentDescription(R.id.widget_week_course_click, listOf(name, room,
                         "${clock(course.getInt("from"))}–${clock(course.getInt("to"))}").filter { it.isNotBlank() }.joinToString("，"))
                     if (examCount > 0) open(R.id.widget_week_course_click, id, link, WidgetNavigation.DAY, date.toString())
@@ -296,6 +305,48 @@ internal class WidgetRenderer(private val context: Context) {
                 })
             }
         }
+
+    private fun RemoteViews.courseText(
+        format: WidgetStyle, name: String, room: String, contentWidth: Int, contentHeight: Int
+    ) {
+        if (format.centerVertically) {
+            setInt(R.id.widget_course_text, "setGravity", Gravity.CENTER_VERTICAL)
+            val inset = look.dp(1)
+            setViewPadding(R.id.widget_course_text, inset, inset, inset, inset)
+        }
+        // Use a paragraph span so even older launchers center wrapped lines.
+        fun aligned(value: String): CharSequence =
+            if (!format.centerHorizontally || value.isEmpty()) value
+            else SpannableString(value).apply {
+                setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        var nameSize = format.courseSp ?: 10f
+        val roomSize = format.courseSp ?: 9f
+        var subjectText = measureBlockText(name, nameSize, true, contentWidth)
+        // At the minimum widget height a one-period class can be shorter than
+        // a single large-font line. Keep the grid fixed and fit the title first.
+        while (nameSize > 8f && subjectText.getLineBottom(0) > contentHeight) {
+            nameSize = (nameSize - 1f).coerceAtLeast(8f)
+            subjectText = measureBlockText(name, nameSize, true, contentWidth)
+        }
+        val roomText = room.takeIf { it.isNotBlank() }?.let { measureBlockText(it, roomSize, false, contentWidth) }
+        val reservedRoomHeight = roomText?.getLineBottom(0) ?: 0
+        val nameLines = fullLines(subjectText, contentHeight - reservedRoomHeight)
+            .takeIf { it > 0 } ?: fullLines(subjectText, contentHeight)
+        val roomLines = if (nameLines == 0 || roomText == null) 0
+            else fullLines(roomText, contentHeight - subjectText.getLineBottom(nameLines - 1))
+        fun field(view: Int, value: String, sp: Float, lines: Int) {
+            if (lines == 0) {
+                setViewVisibility(view, View.GONE)
+                return
+            }
+            setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_SP, sp)
+            setInt(view, "setMaxLines", lines)
+            text(view, aligned(value))
+        }
+        field(R.id.widget_course_name, name, nameSize, nameLines)
+        field(R.id.widget_course_room, room, roomSize, roomLines)
+    }
 
     private fun measureBlockText(value: String, sp: Float, bold: Boolean, width: Int): StaticLayout {
         val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
@@ -312,6 +363,14 @@ internal class WidgetRenderer(private val context: Context) {
         (0 until minOf(layout.lineCount, 3)).count { layout.getLineBottom(it) <= height }
 
     private fun RemoteViews.highlight() = colorResource(R.id.widget_column, "setBackgroundColor", R.color.widget_highlight)
+
+    // Send a separate tinted drawable for each item. Launchers can reuse the same
+    // image resource across rows, losing the individual ImageView color filters.
+    private fun RemoteViews.courseFill(view: Int, shape: Int, light: Int, dark: Int) {
+        fun tinted(color: Int) = Icon.createWithResource(context, shape).setTint(color)
+        if (Build.VERSION.SDK_INT >= 31) setIcon(view, "setImageIcon", tinted(light), tinted(dark))
+        else setImageViewIcon(view, tinted(if (look.dark) dark else light))
+    }
 
     private fun RemoteViews.themedColor(view: Int, method: String, light: Int, dark: Int) {
         if (Build.VERSION.SDK_INT >= 31) setColorInt(view, method, light, dark)

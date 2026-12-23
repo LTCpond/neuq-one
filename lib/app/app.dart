@@ -221,6 +221,7 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
   @override
   Widget build(BuildContext context) {
     ref.watch(desktopWidgetSyncProvider);
+    if (supportsDesktopWidgets) ref.watch(desktopWidgetAppearanceProvider);
     ref.watch(examConflictReminderSyncProvider);
     if (!_booted) {
       // Wait for both the school session and the persisted guest choice before

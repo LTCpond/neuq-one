@@ -1,16 +1,24 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:neuq_one/core/storage/preferences.dart';
+import 'package:neuq_one/core/theme/theme_presets.dart';
 import 'package:neuq_one/core/time/campus_clock.dart';
 import 'package:neuq_one/core/time/neuq_periods.dart';
 import 'package:neuq_one/features/desktop_widgets/data/desktop_widget_bridge.dart';
+import 'package:neuq_one/features/desktop_widgets/data/widget_appearance_preferences.dart';
 import 'package:neuq_one/features/desktop_widgets/presentation/desktop_widgets_page.dart';
 import 'package:neuq_one/features/exams/domain/exam.dart';
+import 'package:neuq_one/features/theme/data/theme_preferences.dart';
+import 'package:neuq_one/features/timetable/data/timetable_appearance_preferences.dart';
 import 'package:neuq_one/features/timetable/domain/course_colors.dart';
 import 'package:neuq_one/features/timetable/domain/course_period_span.dart';
 import 'package:neuq_one/features/timetable/domain/schedule.dart';
 import 'package:neuq_one/features/timetable/domain/timetable.dart';
+import 'package:neuq_one/features/timetable/domain/timetable_appearance.dart';
 import 'package:neuq_one/features/timetable/presentation/timetable_palette.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   final semester = Semester(
@@ -165,7 +173,7 @@ void main() {
     );
   });
 
-  testWidgets('桌面小组件页仅请求七种尺寸的预览', (tester) async {
+  testWidgets('七种尺寸的预览只同步课表排版，切换 App 主题不刷新小组件', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(900, 2400);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -180,17 +188,159 @@ void main() {
       () => messenger.setMockMethodCallHandler(desktopWidgetChannel, null),
     );
 
-    await tester.pumpWidget(const MaterialApp(home: DesktopWidgetsPage()));
+    final prefs = _Preferences()..values['desktopWidgets.followTheme'] = true;
+    final container = ProviderContainer.test(
+      overrides: [preferencesProvider.overrideWithValue(prefs)],
+    );
+    await container
+        .read(themePreferencesProvider.notifier)
+        .selectPreset(liquidGlassPreset.id);
+    await container
+        .read(timetableAppearanceProvider.notifier)
+        .save(
+          TimetableAppearance(
+            periodHeight: 99,
+            cornerRadius: 20,
+            fontSize: 18,
+            centerHorizontally: true,
+            centerVertically: true,
+            showGridLines: false,
+          ),
+        );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: DesktopWidgetsPage()),
+      ),
+    );
     await tester.pumpAndSettle();
 
-    expect(calls, hasLength(7));
-    expect(calls.map((call) => call.method).toSet(), {'preview'});
-    expect(calls.map((call) => call.arguments['kind']).toSet(), {
+    const custom = {
+      'cornerRadius': 20,
+      'fontSize': 18,
+      'centerHorizontally': true,
+      'centerVertically': true,
+      'showGridLines': false,
+    };
+    const classic = {
+      'cornerRadius': null,
+      'fontSize': null,
+      'centerHorizontally': false,
+      'centerVertically': false,
+      'showGridLines': true,
+    };
+    void verifyRefresh(Map<String, Object?> expected) {
+      expect(calls.first.method, 'setAppearance');
+      expect(calls.first.arguments, expected);
+      expect(calls.skip(1), hasLength(7));
+      expect(calls.skip(1).map((call) => call.method).toSet(), {'preview'});
+    }
+
+    verifyRefresh(custom);
+    expect(calls.skip(1).map((call) => call.arguments['kind']).toSet(), {
       'today',
       'week',
       'exams',
     });
     expect(find.text('添加到桌面'), findsNothing);
     expect(find.text('校园卡余额'), findsNothing);
+    expect(find.text('跟随 App 主题样式'), findsNothing);
+    expect(find.byType(SwitchListTile), findsOneWidget);
+
+    Future<void> toggle(Map<String, Object?> expected) async {
+      calls.clear();
+      await tester.tap(find.text('同步课表外观'));
+      await tester.pumpAndSettle();
+      verifyRefresh(expected);
+    }
+
+    await toggle(classic);
+    final restored = ProviderContainer.test(
+      overrides: [preferencesProvider.overrideWithValue(prefs)],
+    );
+    expect(await restored.read(widgetTimetableSyncProvider.future), isFalse);
+    await toggle(custom);
+    calls.clear();
+    for (final preset in [defaultThemePreset, liquidGlassPreset]) {
+      await container
+          .read(themePreferencesProvider.notifier)
+          .selectPreset(preset.id);
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+    }
+    await container
+        .read(timetableAppearanceProvider.notifier)
+        .save(TimetableAppearance.defaults);
+    await tester.pumpAndSettle();
+    verifyRefresh(classic);
   });
+
+  testWidgets('保存失败时保持原开关和预览，窄屏也可重试', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var failSave = true;
+    final prefs = _Preferences(failSave: () => failSave);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var writes = 0;
+    messenger.setMockMethodCallHandler(desktopWidgetChannel, (call) async {
+      if (call.method == 'setAppearance') writes++;
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(desktopWidgetChannel, null),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [preferencesProvider.overrideWithValue(prefs)],
+        child: const MaterialApp(home: DesktopWidgetsPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同步课表外观'));
+    await tester.pumpAndSettle();
+    expect(find.text('未能保存小组件设置，请重试'), findsOneWidget);
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isTrue,
+    );
+    expect(writes, 1);
+    failSave = false;
+    await tester.tap(find.text('同步课表外观'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _Preferences implements SharedPreferencesAsync {
+  _Preferences({this.failSave});
+
+  final values = <String, Object>{};
+  final bool Function()? failSave;
+
+  @override
+  Future<bool?> getBool(String key) async => values[key] as bool?;
+  @override
+  Future<void> setBool(String key, bool value) async {
+    if (failSave?.call() == true) throw StateError('Save failed');
+    values[key] = value;
+  }
+
+  @override
+  Future<String?> getString(String key) async => values[key] as String?;
+  @override
+  Future<void> setString(String key, String value) async => values[key] = value;
+  @override
+  Future<List<String>?> getStringList(String key) async =>
+      values[key] as List<String>?;
+  @override
+  Future<void> setStringList(String key, List<String> value) async =>
+      values[key] = value;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

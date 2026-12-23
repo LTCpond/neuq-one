@@ -4,10 +4,41 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neuq_one/core/theme/app_theme.dart';
+import 'package:neuq_one/core/theme/liquid_glass.dart';
 import 'package:neuq_one/features/mail/data/campus_mail.dart';
 import 'package:neuq_one/features/mail/presentation/campus_mail_page.dart';
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets('液态玻璃 $brightness 单栏读信时隐藏收件箱，返回后保留搜索', (tester) async {
+      tester.view.physicalSize = const Size(390, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final mailbox = _TestMailbox();
+      await tester.pumpWidget(
+        _app(mailbox, theme: liquidGlassTheme(brightness)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '课程');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('课程通知'));
+      await tester.pumpAndSettle();
+      expect(find.text('课程安排见正文'), findsOneWidget);
+      expect(find.text('课程通知'), findsOneWidget);
+      expect(find.text('校园邮箱'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('课程安排见正文'), findsNothing);
+      expect(find.text('课程通知').hitTestable(), findsOneWidget);
+      expect(find.text('课程'), findsOneWidget);
+      expect(mailbox.lastQuery, '课程');
+    });
+  }
+
   testWidgets('mail reader keeps its route and loaded body when resized', (
     tester,
   ) async {
@@ -216,18 +247,23 @@ void main() {
   });
 }
 
-Widget _app(CampusMailRepository repository) => ProviderScope(
-  overrides: [campusMailProvider.overrideWithValue(repository)],
-  child: MaterialApp(
-    theme: appTheme(Brightness.dark),
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context)
-          .copyWith(textScaler: const TextScaler.linear(1.3)),
-      child: child!,
-    ),
-    home: const CampusMailPage(),
-  ),
-);
+Widget _app(CampusMailRepository repository, {ThemeData? theme}) =>
+    ProviderScope(
+      overrides: [campusMailProvider.overrideWithValue(repository)],
+      child: MaterialApp(
+        theme: theme ?? appTheme(Brightness.dark),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(1.3),
+            disableAnimations: theme != null,
+          ),
+          child: Builder(
+            builder: (context) => glassEnvironment(context, child),
+          ),
+        ),
+        home: const CampusMailPage(),
+      ),
+    );
 
 const _inbox = (id: 'INBOX', name: '收件箱', inbox: true, trash: false);
 const _sent = (id: 'Sent', name: '已发送', inbox: false, trash: false);
