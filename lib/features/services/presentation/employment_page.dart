@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/network/official_browser.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/campus_components.dart';
+import '../../../core/widgets/campus_segmented_picker.dart';
 import '../../../core/widgets/screen.dart';
 import '../data/employment_feed.dart';
 
@@ -53,17 +55,30 @@ class _EmploymentPageState extends ConsumerState<EmploymentPage> {
         ),
       ],
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          6,
+          16,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
-          SegmentedButton<EmploymentKind>(
-            segments: [
-              for (final kind in EmploymentKind.values)
-                ButtonSegment(value: kind, label: Text(kind.label)),
-            ],
-            selected: {_kind},
-            onSelectionChanged: (selection) =>
-                setState(() => _kind = selection.single),
-          ),
+          if (Theme.of(context).extension<GlassPalette>() != null)
+            CampusSegmentedPicker<EmploymentKind>(
+              values: EmploymentKind.values,
+              selected: _kind,
+              labelOf: (kind) => kind.label,
+              onChanged: (kind) => setState(() => _kind = kind),
+            )
+          else
+            SegmentedButton<EmploymentKind>(
+              segments: [
+                for (final kind in EmploymentKind.values)
+                  ButtonSegment(value: kind, label: Text(kind.label)),
+              ],
+              selected: {_kind},
+              onSelectionChanged: (selection) =>
+                  setState(() => _kind = selection.single),
+            ),
           const SizedBox(height: 12),
           if (updated != null)
             Text(

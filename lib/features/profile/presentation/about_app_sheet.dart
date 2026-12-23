@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/network/official_browser.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../data/app_updates.dart';
 
 const aboutAppWebsite = 'https://neuq.one';
@@ -12,14 +13,19 @@ const aboutAppLicense = 'https://github.com/LTCpond/neuq-one/blob/main/LICENSE';
 /// Shared about sheet for the login page and the profile page. It stays a
 /// modal sheet so both entry points present the same information without
 /// requiring a school session.
-Future<void> showAboutAppSheet(BuildContext context) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (_) => const AboutAppSheet(),
-    );
+Future<void> showAboutAppSheet(BuildContext context) {
+  final isGlass = Theme.of(context).extension<GlassPalette>() != null;
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: !isGlass,
+    backgroundColor: glassModalSheetBackground(context),
+    barrierColor: glassModalBarrierColor(context),
+    builder: (_) =>
+        LiquidGlassSheet(showDragHandle: isGlass, child: const AboutAppSheet()),
+  );
+}
 
 class AboutAppSheet extends ConsumerWidget {
   const AboutAppSheet({super.key});

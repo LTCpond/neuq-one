@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/screen.dart';
 import '../../exams/data/local_exams.dart';
@@ -84,10 +85,85 @@ Future<void> showDateSchedule(
     emptyLabel: semesterId == null ? '当天没有日程' : '当天没有课程',
   );
   if (!context.mounted || picked == null) return;
-  if (picked.exam != null) {
-    await showScheduleExam(context, ref, [picked], date: date);
-  } else {
-    await _openCourse(context, ref, picked);
+  await openScheduleEvent(context, ref, picked, date);
+}
+
+Future<void> openScheduleEvent(
+  BuildContext context,
+  WidgetRef ref,
+  ScheduleEvent event,
+  DateTime date,
+) => event.exam == null
+    ? _openCourse(context, ref, event)
+    : showScheduleExam(context, ref, [event], date: date);
+
+class TimetableAgenda extends StatelessWidget {
+  const TimetableAgenda({
+    super.key,
+    required this.date,
+    required this.today,
+    required this.events,
+    required this.semesterId,
+    required this.showExams,
+    required this.now,
+    required this.conflicts,
+    required this.onEvent,
+    this.headingKey,
+  });
+
+  final DateTime date;
+  final DateTime today;
+  final ScheduleEvents events;
+  final String? semesterId;
+  final bool showExams;
+  final DateTime? now;
+  final ScheduleConflicts? conflicts;
+  final void Function(ScheduleEvent, DateTime) onEvent;
+  final Key? headingKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final day = events.on(date, semesterId: semesterId, showExams: showExams);
+    final upcoming = events.exams
+        .where((event) => !event.exam!.isFinishedAt(now ?? campusNow()))
+        .take(5)
+        .toList();
+    Widget tile(ScheduleEvent event, DateTime day) => Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: _ScheduleTile(
+        event: event,
+        compact: true,
+        hasConflict:
+            event.exam != null &&
+            (conflicts?.forExam(event.exam!.id, date: day).isNotEmpty ?? false),
+        onTap: () => onEvent(event, day),
+      ),
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SectionTitle(date == today ? '今日日程' : '当日日程', key: headingKey),
+            Text('${shortDate(date)} · ${weekdayLabel(date.weekday)}'),
+            if (day.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('当天没有日程'),
+              ),
+            for (final event in day) tile(event, date),
+            if (showExams) ...[
+              const SizedBox(height: 8),
+              const Divider(),
+              const SectionTitle('近期考试'),
+              if (upcoming.isEmpty) const Text('暂无近期考试'),
+              for (final event in upcoming) tile(event, event.date),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -114,54 +190,71 @@ Future<ScheduleEvent?> _showScheduleSheet(
   ScheduleConflicts? conflicts,
   String emptyLabel = '当天没有日程',
   List<String> footer = const [],
-}) => showModalBottomSheet<ScheduleEvent>(
-  context: context,
-  useRootNavigator: true,
-  showDragHandle: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  builder: (context) => SingleChildScrollView(
-    padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionTitle(title),
-        Text('${date.year}年${shortDate(date)} · ${weekdayLabel(date.weekday)}'),
-        const SizedBox(height: 12),
-        if (events.isEmpty) Text(emptyLabel),
-        for (final event in events)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _ScheduleTile(
-              event: event,
-              hasConflict:
-                  event.exam != null &&
-                  (conflicts?.forExam(event.exam!.id, date: date).isNotEmpty ??
-                      false),
-              onTap: () => Navigator.pop(context, event),
+}) {
+  final isGlass = Theme.of(context).extension<GlassPalette>() != null;
+  return showModalBottomSheet<ScheduleEvent>(
+    context: context,
+    useRootNavigator: true,
+    showDragHandle: !isGlass,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: glassModalSheetBackground(context),
+    barrierColor: glassModalBarrierColor(context),
+    builder: (context) => LiquidGlassSheet(
+      showDragHandle: isGlass,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SectionTitle(title),
+            Text(
+              '${date.year}年${shortDate(date)} · ${weekdayLabel(date.weekday)}',
             ),
-          ),
-        for (final message in footer)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(message, style: Theme.of(context).textTheme.bodySmall),
-          ),
-      ],
+            const SizedBox(height: 12),
+            if (events.isEmpty) Text(emptyLabel),
+            for (final event in events)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _ScheduleTile(
+                  event: event,
+                  hasConflict:
+                      event.exam != null &&
+                      (conflicts
+                              ?.forExam(event.exam!.id, date: date)
+                              .isNotEmpty ??
+                          false),
+                  onTap: () => Navigator.pop(context, event),
+                ),
+              ),
+            for (final message in footer)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  message,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+          ],
+        ),
+      ),
     ),
-  ),
-);
+  );
+}
 
 class _ScheduleTile extends StatelessWidget {
   const _ScheduleTile({
     required this.event,
     required this.onTap,
     this.hasConflict = false,
+    this.compact = false,
   });
 
   final ScheduleEvent event;
   final VoidCallback onTap;
   final bool hasConflict;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -174,28 +267,42 @@ class _ScheduleTile extends StatelessWidget {
         ? (palette.background, palette.text)
         : courseBlockColorsOf(context, courseColorOf(event.course!));
     final details = [
-      '${shortDate(event.date)} ${event.timeLabel}',
+      if (!compact || exam != null)
+        '${shortDate(event.date)} ${event.timeLabel}'
+      else
+        event.timeLabel,
       event.room,
-      event.teacher,
+      if (!compact) event.teacher,
       if (hasConflict) '⚠ 时间冲突',
-      exam == null ? '查看课程详情' : '查看考试详情',
+      if (!compact) exam == null ? '查看课程详情' : '查看考试详情',
     ].where((value) => value.isNotEmpty);
+    final glass = Theme.of(context).extension<GlassPalette>();
     return Material(
-      color: background,
-      borderRadius: BorderRadius.circular(12),
+      color: glass != null && !glass.opaque
+          ? background.withValues(alpha: glass.isDark ? .80 : .78)
+          : background,
+      borderRadius: glass == null ? BorderRadius.circular(12) : null,
+      shape: glass?.shape(12),
       clipBehavior: Clip.antiAlias,
       child: ListTile(
         textColor: foreground,
         iconColor: foreground,
-        leading: Icon(
-          exam == null ? Icons.school_outlined : Icons.event_note_outlined,
-        ),
+        contentPadding: compact
+            ? const EdgeInsets.symmetric(horizontal: 9)
+            : null,
+        leading: compact
+            ? null
+            : Icon(
+                exam == null
+                    ? Icons.school_outlined
+                    : Icons.event_note_outlined,
+              ),
         title: Text(
           event.name,
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         subtitle: Text(details.join('\n')),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: compact ? null : const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
     );
@@ -207,27 +314,24 @@ Future<void> _showExamDetails(
   WidgetRef ref,
   Exam exam,
 ) async {
+  final isGlass = Theme.of(context).extension<GlassPalette>() != null;
   final action = await showModalBottomSheet<String>(
     context: context,
     useRootNavigator: true,
-    showDragHandle: true,
+    showDragHandle: !isGlass,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SectionTitle(exam.name),
-          Text(
-            '${exam.campusDate.year}年${shortDate(exam.campusDate)} · ${weekdayLabel(exam.campusDate.weekday)}',
-          ),
-          const SizedBox(height: 6),
-          Text(exam.campusTimeRange),
-          if (exam.room.isNotEmpty) Text(exam.room),
-          Wrap(
+    backgroundColor: glassModalSheetBackground(context),
+    barrierColor: glassModalBarrierColor(context),
+    builder: (context) => LiquidGlassSheet(
+      showDragHandle: isGlass,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+        child: ScheduleExamDetails(
+          exam: exam,
+          actions: Wrap(
             alignment: WrapAlignment.end,
+            spacing: 6,
             children: [
               TextButton(
                 onPressed: () => Navigator.pop(context, 'date'),
@@ -243,7 +347,7 @@ Future<void> _showExamDetails(
               ),
             ],
           ),
-        ],
+        ),
       ),
     ),
   );
@@ -263,5 +367,34 @@ Future<void> _showExamDetails(
       await deleteExam(context, repository, exam);
     case 'date':
       await showDateSchedule(context, ref, exam.campusDate);
+  }
+}
+
+class ScheduleExamDetails extends StatelessWidget {
+  const ScheduleExamDetails({
+    super.key,
+    required this.exam,
+    required this.actions,
+  });
+
+  final Exam exam;
+  final Widget actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final date = exam.campusDate;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SectionTitle(exam.name),
+        Text('${date.year}年${shortDate(date)} · ${weekdayLabel(date.weekday)}'),
+        const SizedBox(height: 6),
+        Text(exam.campusTimeRange),
+        if (exam.room.isNotEmpty) Text(exam.room),
+        const SizedBox(height: 6),
+        actions,
+      ],
+    );
   }
 }

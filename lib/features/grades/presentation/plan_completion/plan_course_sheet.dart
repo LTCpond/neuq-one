@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/database/school_data.dart';
+import '../../../../core/theme/liquid_glass.dart';
 import '../../domain/plan_completion.dart';
 import 'plan_completion_model.dart';
 import 'plan_status.dart';
@@ -19,16 +20,19 @@ Future<void> showPlanCourseDetail(
   isScrollControlled: true,
   useSafeArea: true,
   showDragHandle: false,
-  backgroundColor: Theme.of(context).colorScheme.surface,
-  barrierColor: const Color(0x55111B2F),
+  backgroundColor: glassModalSheetBackground(context),
+  barrierColor: glassModalBarrierColor(context),
   shape: const RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
   ),
-  builder: (context) => _PlanCourseDetailSheet(
-    course: course,
-    categoryPath: categoryPath,
-    groupStatus: groupStatus,
-    groupResult: groupResult,
+  builder: (context) => LiquidGlassSheet(
+    topRadius: 26,
+    child: _PlanCourseDetailSheet(
+      course: course,
+      categoryPath: categoryPath,
+      groupStatus: groupStatus,
+      groupResult: groupResult,
+    ),
   ),
 );
 

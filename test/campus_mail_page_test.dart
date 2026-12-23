@@ -8,6 +8,44 @@ import 'package:neuq_one/features/mail/data/campus_mail.dart';
 import 'package:neuq_one/features/mail/presentation/campus_mail_page.dart';
 
 void main() {
+  testWidgets('mail reader keeps its route and loaded body when resized', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repository = _TestMailbox();
+    await tester.pumpWidget(_app(repository));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('课程通知'));
+    await tester.pumpAndSettle();
+    final body = find.text('课程安排见正文');
+    expect(body.hitTestable(), findsOneWidget);
+    expect(
+      tester.getTopLeft(body).dx,
+      greaterThan(tester.getTopRight(find.text('预约确认')).dx),
+    );
+
+    tester.view.physicalSize = const Size(390, 780);
+    await tester.pumpAndSettle();
+    expect(body.hitTestable(), findsOneWidget);
+    expect(find.text('预约确认').hitTestable(), findsNothing);
+    tester.view.physicalSize = const Size(700, 920);
+    await tester.pumpAndSettle();
+    expect(body.hitTestable(), findsOneWidget);
+    expect(find.text('预约确认').hitTestable(), findsOneWidget);
+    expect(repository.reads, 1);
+
+    tester.view.physicalSize = const Size(390, 780);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(body, findsNothing);
+    expect(find.text('预约确认').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'mailbox search, stars, folders and replies work on a narrow screen',
     (tester) async {
@@ -200,6 +238,7 @@ class _TestMailbox extends CampusMailRepository {
   _TestMailbox() : super(const FlutterSecureStorage(), 'test');
 
   bool starred = false;
+  int reads = 0;
   bool markedUnread = false;
   bool deletedForever = false;
   String? lastFolder;
@@ -291,14 +330,17 @@ class _TestMailbox extends CampusMailRepository {
   }
 
   @override
-  Future<MailDetails> readMessage(MailMessageId id) async => (
-    preview: _notice,
-    recipients: 'student@mails.neu.edu.cn',
-    body: '课程安排见正文',
-    replyTo: 'sender@example.com',
-    messageId: '<lesson@example.com>',
-    attachments: const <MailAttachment>[],
-  );
+  Future<MailDetails> readMessage(MailMessageId id) async {
+    reads++;
+    return (
+      preview: _notice,
+      recipients: 'student@mails.neu.edu.cn',
+      body: '课程安排见正文',
+      replyTo: 'sender@example.com',
+      messageId: '<lesson@example.com>',
+      attachments: const <MailAttachment>[],
+    );
+  }
 
   @override
   Future<bool> send({

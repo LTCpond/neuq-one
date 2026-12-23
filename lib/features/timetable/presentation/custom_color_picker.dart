@@ -3,23 +3,41 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/liquid_glass.dart';
+
 /// Opens the custom color picker used by both local and school course colors.
 Future<Color?> showCustomColorPicker(
   BuildContext context, {
   required Color initial,
 }) => showDialog<Color>(
   context: context,
+  barrierColor: glassModalBarrierColor(context),
   builder: (context) {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final glass = Theme.of(context).extension<GlassPalette>();
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 400),
+      child: _ColorPickerDialog(initial: initial),
+    );
+    if (glass != null) {
+      return Dialog(
+        insetPadding: EdgeInsets.fromLTRB(24, 24, 24, 24 + bottomInset),
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        child: LiquidGlassSurface(
+          layer: GlassLayer.modal,
+          radius: 24,
+          child: Material(type: MaterialType.transparency, child: content),
+        ),
+      );
+    }
     return Dialog(
       insetPadding: EdgeInsets.fromLTRB(24, 24, 24, 24 + bottomInset),
       backgroundColor: Theme.of(context).colorScheme.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
-        child: _ColorPickerDialog(initial: initial),
-      ),
+      child: content,
     );
   },
 );

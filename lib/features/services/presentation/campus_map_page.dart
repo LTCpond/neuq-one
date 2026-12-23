@@ -82,11 +82,8 @@ class _CampusMapPageState extends ConsumerState<CampusMapPage> {
               map.when(
                 skipLoadingOnRefresh: false,
                 data: (data) => LayoutBuilder(
-                  builder: (context, constraints) => _MapViewport(
-                    key: ValueKey(constraints.biggest),
-                    size: constraints.biggest,
-                    map: data,
-                  ),
+                  builder: (context, constraints) =>
+                      _MapViewport(size: constraints.biggest, map: data),
                 ),
                 loading: () => const Center(
                   child: CircularProgressIndicator(semanticsLabel: '正在加载校园地图'),
@@ -140,7 +137,7 @@ class _CampusMapPageState extends ConsumerState<CampusMapPage> {
 }
 
 class _MapViewport extends StatefulWidget {
-  const _MapViewport({super.key, required this.size, required this.map});
+  const _MapViewport({required this.size, required this.map});
 
   final Size size;
   final CampusMap map;
@@ -159,6 +156,10 @@ class _MapViewportState extends State<_MapViewport> {
     final scale = (current * factor).clamp(1.0, _maxScale);
     if (scale == current) return;
     final translation = anchor - _transform.toScene(anchor) * scale;
+    _setTransform(scale, translation);
+  }
+
+  void _setTransform(double scale, Offset translation) {
     final size = widget.size;
     _transform.value = Matrix4.identity()
       ..translateByDouble(
@@ -175,6 +176,17 @@ class _MapViewportState extends State<_MapViewport> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.map.bytes, widget.map.bytes)) {
       unawaited(MemoryImage(oldWidget.map.bytes).evict());
+    }
+    final before = oldWidget.size;
+    final after = widget.size;
+    if (before != after && !before.isEmpty && !after.isEmpty) {
+      final scale = _transform.value.getMaxScaleOnAxis();
+      final oldCenter = _transform.toScene(before.center(Offset.zero));
+      final newCenter = Offset(
+        oldCenter.dx / before.width * after.width,
+        oldCenter.dy / before.height * after.height,
+      );
+      _setTransform(scale, after.center(Offset.zero) - newCenter * scale);
     }
   }
 

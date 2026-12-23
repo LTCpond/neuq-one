@@ -5,7 +5,10 @@ import 'package:go_router/go_router.dart';
 import '../core/auth/guest_mode.dart';
 import '../core/auth/school_auth.dart';
 import '../core/database/school_data.dart';
+import '../core/theme/app_motion.dart';
 import '../core/theme/app_theme.dart';
+import '../core/theme/liquid_glass.dart';
+import '../core/widgets/responsive.dart';
 import '../features/grades/presentation/academic_page.dart';
 import '../features/mail/presentation/campus_mail_page.dart';
 import '../features/profile/presentation/profile_page.dart';
@@ -333,67 +336,184 @@ class _NavigationState extends ConsumerState<_Navigation> {
   @override
   Widget build(BuildContext context) {
     final shell = widget.shell;
-    final colors = Theme.of(context).colorScheme;
     // Keep foreground sync active even when the timetable branch is offstage.
     ref.listen(schoolRefreshProvider(SchoolDataSet.timetable), (_, _) {});
-    return Scaffold(
-      body: TickerMode(
+    return _AdaptiveNavigation(
+      selectedIndex: shell.currentIndex,
+      onSelected: (index) {
+        final section = switch (_tabs[index].path) {
+          _gradesPath => SchoolDataSet.grades,
+          _timetablePath => SchoolDataSet.timetable,
+          _ => null,
+        };
+        if (section != null) ref.invalidate(schoolRefreshProvider(section));
+        shell.goBranch(index);
+      },
+      child: TickerMode(
         enabled: ModalRoute.isCurrentOf(context) ?? true,
         child: shell,
-      ),
-      bottomNavigationBar: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: colors.outlineVariant)),
-        ),
-        child: NavigationBar(
-          selectedIndex: shell.currentIndex,
-          onDestinationSelected: (index) {
-            final section = switch (_tabs[index].path) {
-              _gradesPath => SchoolDataSet.grades,
-              _timetablePath => SchoolDataSet.timetable,
-              _ => null,
-            };
-            if (section != null) ref.invalidate(schoolRefreshProvider(section));
-            shell.goBranch(index);
-          },
-          destinations: [
-            for (final tab in _tabs)
-              NavigationDestination(
-                icon: _TabIcon(tab.icon),
-                selectedIcon: _TabIcon(tab.icon, selected: true),
-                label: tab.label,
-              ),
-          ],
-        ),
       ),
     );
   }
 }
 
+class _AdaptiveNavigation extends StatelessWidget {
+  const _AdaptiveNavigation({
+    required this.selectedIndex,
+    required this.onSelected,
+    required this.child,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final window = CampusWindow.of(context);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    return Scaffold(
+      extendBody: glass != null && !window.hasRail,
+      body: Row(
+        children: [
+          if (window.hasRail)
+            GlassRailSurface(
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  border: glass == null
+                      ? BorderDirectional(
+                          end: BorderSide(color: colors.outlineVariant),
+                        )
+                      : null,
+                ),
+                child: SafeArea(
+                  right: false,
+                  child: NavigationRail(
+                    minWidth: window.hasPanes ? 88 : 68,
+                    scrollable: true,
+                    groupAlignment: 0,
+                    backgroundColor: glass != null
+                        ? Colors.transparent
+                        : colors.surface,
+                    indicatorColor: glass != null
+                        ? colors.primary.withValues(
+                            alpha: glass.isDark ? .26 : .14,
+                          )
+                        : CampusPalette.of(context).navigationSelection,
+                    selectedLabelTextStyle: theme.textTheme.labelMedium
+                        ?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                    unselectedLabelTextStyle: theme.textTheme.labelMedium
+                        ?.copyWith(color: colors.onSurfaceVariant),
+                    labelType: NavigationRailLabelType.all,
+                    useIndicator: true,
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: onSelected,
+                    destinations: [
+                      for (final tab in _tabs)
+                        NavigationRailDestination(
+                          icon: _TabIcon(tab.icon, rail: true),
+                          selectedIcon: _TabIcon(
+                            tab.icon,
+                            selected: true,
+                            rail: true,
+                          ),
+                          label: Text(tab.label),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            key: const ValueKey('navigation shell'),
+            child: window.hasRail
+                ? Builder(
+                    builder: (context) => MediaQuery.removePadding(
+                      context: context,
+                      removeLeft: true,
+                      child: child,
+                    ),
+                  )
+                : child,
+          ),
+        ],
+      ),
+      bottomNavigationBar: window.hasRail
+          ? null
+          : GlassToolbarSurface(
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  border: glass == null
+                      ? Border(top: BorderSide(color: colors.outlineVariant))
+                      : null,
+                ),
+                child: GlassNavigationIndicator(
+                  index: selectedIndex,
+                  count: _tabs.length,
+                  onSelected: onSelected,
+                  child: NavigationBar(
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: onSelected,
+                    destinations: [
+                      for (final tab in _tabs)
+                        NavigationDestination(
+                          icon: _TabIcon(tab.icon),
+                          selectedIcon: _TabIcon(tab.icon, selected: true),
+                          label: tab.label,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
 class _TabIcon extends StatelessWidget {
-  const _TabIcon(this.name, {this.selected = false});
+  const _TabIcon(this.name, {this.selected = false, this.rail = false});
 
   final String name;
   final bool selected;
+  final bool rail;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: 54,
-    height: 30,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: selected ? const Color(0xFFE0E8FF) : Colors.transparent,
-      borderRadius: BorderRadius.circular(11),
-    ),
-    child: Image.asset(
-      'assets/ui/nav-$name.png',
-      width: 24,
-      height: 24,
-      color: selected
-          ? campusBlue
-          : Theme.of(context).colorScheme.onSurfaceVariant,
-      excludeFromSemantics: true,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final duration = CampusMotion.duration(context, CampusMotion.fastDuration);
+    return SizedBox(
+      width: rail ? 24 : 56,
+      height: rail ? 24 : (glass != null ? 26 : 32),
+      child: Center(
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey(selected),
+          tween: Tween(begin: selected ? .88 : 1.0, end: 1.0),
+          duration: duration,
+          curve: CampusMotion.springCurve,
+          builder: (context, scale, child) =>
+              Transform.scale(scale: scale, child: child),
+          child: Image.asset(
+            'assets/ui/nav-$name.png',
+            width: 24,
+            height: 24,
+            color: selected
+                ? (rail
+                      ? colors.onPrimaryContainer
+                      : (glass != null ? colors.onSurface : colors.primary))
+                : colors.onSurfaceVariant,
+            excludeFromSemantics: true,
+          ),
+        ),
+      ),
+    );
+  }
 }

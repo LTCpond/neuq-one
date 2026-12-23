@@ -1,7 +1,10 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../timetable/domain/timetable.dart';
 
 typedef SemesterGpaPoint = ({Semester semester, double? gpa});
@@ -13,30 +16,34 @@ class SemesterGpaChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
     final values = [
       for (final point in points)
         if (point.gpa case final gpa? when gpa.isFinite) gpa,
     ];
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              '各学期 GPA 趋势',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 10),
-            if (values.isEmpty)
-              Text('暂无学期 GPA', style: TextStyle(color: colors.onSurfaceVariant))
-            else
-              _plot(context, values),
-          ],
-        ),
+    final body = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            '各学期 GPA 趋势',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 10),
+          if (values.isEmpty)
+            Text('暂无学期 GPA', style: TextStyle(color: colors.onSurfaceVariant))
+          else
+            _plot(context, values),
+        ],
       ),
     );
+    if (glass != null) {
+      return LiquidGlassSurface(radius: 20, level: 1, child: body);
+    }
+    return Card(child: body);
   }
 
   Widget _plot(BuildContext context, List<double> values) {
@@ -88,8 +95,24 @@ class SemesterGpaChart extends StatelessWidget {
                       height: plotHeight,
                       child: Padding(
                         padding: EdgeInsets.symmetric(vertical: tickHeight / 2),
-                        child: CustomPaint(
-                          painter: _TrendPainter(points, lower, upper, colors),
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: 1),
+                          duration: CampusMotion.duration(
+                            context,
+                            CampusMotion.dataDuration,
+                          ),
+                          curve: CampusMotion.easeOutCurve,
+                          builder: (context, progress, _) => CustomPaint(
+                            painter: _TrendPainter(
+                              points,
+                              lower,
+                              upper,
+                              colors,
+                              progress: progress,
+                              glass: Theme.of(context)
+                                  .extension<GlassPalette>(),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -168,52 +191,93 @@ class _TermLabel extends StatelessWidget {
 }
 
 class _TrendPainter extends CustomPainter {
-  const _TrendPainter(this.points, this.lower, this.upper, this.colors);
+  const _TrendPainter(
+    this.points,
+    this.lower,
+    this.upper,
+    this.colors, {
+    required this.progress,
+    this.glass,
+  });
 
   final List<SemesterGpaPoint> points;
   final double lower;
   final double upper;
   final ColorScheme colors;
+  final double progress;
+  final GlassPalette? glass;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final grid = Paint()..color = colors.outlineVariant;
+    final grid = Paint()
+      ..color = colors.outlineVariant.withValues(
+        alpha: glass != null ? .55 : 1,
+      );
     for (final y in [0.0, size.height / 2, size.height]) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
 
-    final path = Path();
-    final dots = <Offset>[];
+    final segments = <List<Offset>>[];
+    var current = <Offset>[];
     final spacing = size.width / points.length;
-    var connected = false;
     for (final (index, point) in points.indexed) {
       final value = point.gpa;
       if (value == null || !value.isFinite) {
-        connected = false;
+        if (current.isNotEmpty) {
+          segments.add(current);
+          current = <Offset>[];
+        }
         continue;
       }
       final x = (index + .5) * spacing;
       final y = size.height * (upper - value) / (upper - lower);
-      if (connected) {
-        path.lineTo(x, y);
-      } else {
-        path.moveTo(x, y);
-      }
-      connected = true;
-      dots.add(Offset(x, y));
+      current.add(Offset(x, y));
     }
-    final line = Paint()
+    if (current.isNotEmpty) segments.add(current);
+
+    final clipRight = size.width * progress.clamp(0.0, 1.0);
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, -10, clipRight + 8, size.height + 20));
+
+    final areaPaint = Paint()
+      ..shader = ui.Gradient.linear(Offset.zero, Offset(0, size.height), [
+        colors.primary.withValues(alpha: glass != null ? .22 : .16),
+        colors.primary.withValues(alpha: 0),
+      ]);
+    final linePaint = Paint()
       ..color = colors.primary
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, line);
-    final fill = Paint()..color = colors.primary;
-    final ring = Paint()..color = colors.surface;
-    for (final dot in dots) {
-      canvas.drawCircle(dot, 5, ring);
-      canvas.drawCircle(dot, 3.5, fill);
+
+    for (final segment in segments) {
+      if (segment.length >= 2) {
+        final linePath = Path()..moveTo(segment.first.dx, segment.first.dy);
+        for (var i = 1; i < segment.length; i++) {
+          linePath.lineTo(segment[i].dx, segment[i].dy);
+        }
+        final areaPath = Path.from(linePath)
+          ..lineTo(segment.last.dx, size.height)
+          ..lineTo(segment.first.dx, size.height)
+          ..close();
+        canvas.drawPath(areaPath, areaPaint);
+        canvas.drawPath(linePath, linePaint);
+      }
     }
+
+    final fill = Paint()..color = colors.primary;
+    final halo = Paint()..color = colors.primary.withValues(alpha: .20);
+    final ring = Paint()
+      ..color = glass != null ? glass!.opaqueSheet : colors.surface;
+    for (final segment in segments) {
+      for (final dot in segment) {
+        canvas.drawCircle(dot, 7.5, halo);
+        canvas.drawCircle(dot, 5, ring);
+        canvas.drawCircle(dot, 3.5, fill);
+      }
+    }
+    canvas.restore();
   }
 
   @override
@@ -221,5 +285,7 @@ class _TrendPainter extends CustomPainter {
       points != oldDelegate.points ||
       lower != oldDelegate.lower ||
       upper != oldDelegate.upper ||
-      colors != oldDelegate.colors;
+      colors != oldDelegate.colors ||
+      progress != oldDelegate.progress ||
+      glass != oldDelegate.glass;
 }

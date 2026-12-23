@@ -157,6 +157,56 @@ void main() {
     expect(expired.forPeriod(1), isNull);
   });
 
+  test('marks timeline colors that rely on carried records', () {
+    final week = classroomWeekFixture();
+    final engineering = fixturePeriods(week);
+    engineering['3-4'] = classroomSlotFixture(['102'], status: 'stale');
+    engineering['5-6'] = classroomSlotFixture(null, status: 'unavailable');
+    fixturePeriods(week, CampusBuilding.science)['3-4'] = classroomSlotFixture([
+      '6077',
+    ], status: 'stale');
+    fixtureDay(week)['complete'] = false;
+    final buildings = readClassroomWeek(jsonEncode(week))
+        .days[classroomToday]!
+        .buildings;
+
+    final display = classroomScheduleAt(
+      buildings[CampusBuilding.engineering]!,
+      classroomNow,
+      includeHistorical: true,
+    );
+    expect(display.historicalPeriods, {3});
+    expect(
+      display.forPeriod(1)!.first.availability,
+      ClassroomAvailability.nextBooked,
+    );
+    expect(
+      display.usesHistoricalData(1, ClassroomAvailability.nextBooked),
+      isTrue,
+    );
+    expect(
+      display.usesHistoricalData(1, ClassroomAvailability.partial),
+      isFalse,
+    );
+    expect(
+      display.forPeriod(3)!.single.availability,
+      ClassroomAvailability.partial,
+    );
+    expect(
+      display.usesHistoricalData(3, ClassroomAvailability.partial),
+      isTrue,
+    );
+    expect(display.forPeriod(5), isNull);
+
+    final allDay = classroomScheduleAt(
+      buildings[CampusBuilding.science]!,
+      classroomNow,
+      includeHistorical: true,
+    );
+    expect(allDay.allDay, {'6077'});
+    expect(allDay.usesHistoricalData(1, ClassroomAvailability.allDay), isTrue);
+  });
+
   test('derives floors from room numbers with one rule for every building', () {
     // 工学馆、人文楼为三位数，科技楼为四位数，首位数都是楼层。
     expect(classroomRoomFloor('101'), 1);
@@ -401,6 +451,47 @@ void main() {
     expect(scope.read(classroomsProvider).snapshot, isNull);
     expect(scope.read(classroomsProvider).refreshFailed, isTrue);
   });
+
+  test(
+    'without a local snapshot the latest dated history is still displayed',
+    () async {
+      final now = DateTime.utc(2026, 11, 25, 9, 20);
+      final requests = <Uri>[];
+      final scope = _scope(
+        (request) async {
+          requests.add(request.url);
+          return request.url.host == publicDataRoot.host
+              ? _json()
+              : _json(
+                  body: classroomWeekBody().replaceFirst(
+                    '16:19:12.440823154',
+                    '16:19:13',
+                  ),
+                );
+        },
+        clock: () => now,
+        dualSource: true,
+      );
+      await scope.read(classroomsProvider.notifier).refresh();
+
+      expect(requests.map((url) => url.host), [
+        publicDataRoot.host,
+        publicDataBackupRoot.host,
+      ]);
+      final state = scope.read(classroomsProvider);
+      expect(state.refreshFailed, isTrue);
+      expect(
+        state.snapshot?.generatedAt,
+        DateTime.utc(2026, 11, 25, 8, 19, 13),
+      );
+      final firstPeriod = state
+          .snapshot!
+          .days[classroomToday]!
+          .buildings[CampusBuilding.engineering]![1]!;
+      expect(firstPeriod.statusAt(now), ClassroomSlotStatus.stale);
+      expect(firstPeriod.rooms, contains('101'));
+    },
+  );
 
   test(
     'a valid but older mirror cannot replace the latest cached snapshot',

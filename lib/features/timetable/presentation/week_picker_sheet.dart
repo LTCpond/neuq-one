@@ -1,22 +1,30 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/liquid_glass.dart';
 import '../domain/timetable.dart';
 
 Future<List<int>?> showWeekPicker(
   BuildContext context, {
   required int weeks,
   required List<int> selected,
-}) => showModalBottomSheet<List<int>>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  backgroundColor: Theme.of(context).colorScheme.surface,
-  shape: const RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-  ),
-  builder: (context) => _WeekPickerSheet(weeks: weeks, selected: selected),
-);
+}) {
+  final isGlass = Theme.of(context).extension<GlassPalette>() != null;
+  return showModalBottomSheet<List<int>>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: !isGlass,
+    backgroundColor: glassModalSheetBackground(context),
+    barrierColor: glassModalBarrierColor(context),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    builder: (context) => LiquidGlassSheet(
+      showDragHandle: isGlass,
+      child: _WeekPickerSheet(weeks: weeks, selected: selected),
+    ),
+  );
+}
 
 class _WeekPickerSheet extends StatefulWidget {
   const _WeekPickerSheet({required this.weeks, required this.selected});

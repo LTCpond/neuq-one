@@ -361,10 +361,11 @@ void main() {
     await left.up();
     await right.up();
     await tester.pumpAndSettle();
-    expect(controller().value.getMaxScaleOnAxis(), greaterThan(1));
+    final pinchedScale = controller().value.getMaxScaleOnAxis();
+    expect(pinchedScale, greaterThan(1));
     tester.view.physicalSize = const Size(780, 420);
     await tester.pumpAndSettle();
-    expect(controller().value.isIdentity(), isTrue);
+    expect(controller().value.getMaxScaleOnAxis(), closeTo(pinchedScale, .001));
     expect(tester.getSize(viewer).width, 780);
 
     await tester.tap(find.byTooltip('全屏查看'));

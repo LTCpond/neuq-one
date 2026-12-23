@@ -1,13 +1,312 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neuq_one/core/network/campus_access/campus_resource.dart';
 import 'package:neuq_one/core/storage/settings.dart';
+import 'package:neuq_one/core/theme/app_theme.dart';
+import 'package:neuq_one/core/theme/theme_presets.dart';
+import 'package:neuq_one/core/theme/liquid_glass.dart';
+import 'package:neuq_one/features/grades/domain/plan_completion.dart';
+import 'package:neuq_one/features/grades/presentation/plan_completion/plan_progress_card.dart';
+import 'package:neuq_one/features/theme/presentation/theme_settings_page.dart';
 import 'package:neuq_one/features/services/data/classroom_view_preferences.dart';
 import 'package:neuq_one/features/services/domain/classrooms.dart';
+import 'package:neuq_one/features/theme/data/theme_preferences.dart';
+import 'package:neuq_one/features/timetable/data/timetable_appearance_preferences.dart';
+import 'package:neuq_one/features/timetable/domain/timetable_appearance.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets('Classic settings pixels are unchanged in $brightness', (
+      tester,
+    ) async {
+      final preferences = _ExistingPreferences();
+      final boundary = GlobalKey();
+      Future<List<int>> capture(bool wrapped) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [preferencesProvider.overrideWithValue(preferences)],
+            child: RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                theme: appTheme(brightness),
+                builder: wrapped ? glassEnvironment : null,
+                home: const ThemeSettingsPage(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final surface =
+            boundary.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        final pixels = await tester.runAsync(() async {
+          final image = await surface.toImage(pixelRatio: 1);
+          try {
+            final data = await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            );
+            return data!.buffer.asUint8List();
+          } finally {
+            image.dispose();
+          }
+        });
+        return pixels!;
+      }
+
+      final original = await capture(false);
+      final current = await capture(true);
+      expect(current, orderedEquals(original));
+    });
+  }
+  for (final size in [const Size(390, 844), const Size(1024, 768)]) {
+    testWidgets('Live glass preference at $size', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final prefs = _ExistingPreferences();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [preferencesProvider.overrideWithValue(prefs)],
+          child: Consumer(
+            builder: (context, ref, _) {
+              final value =
+                  ref.watch(themePreferencesProvider).value ??
+                  const ThemePreferences();
+              return MaterialApp(
+                theme: value.preset.build(Brightness.light),
+                darkTheme: value.preset.build(Brightness.dark),
+                themeMode: value.mode,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(disableAnimations: true),
+                  child: Builder(
+                    builder: (context) => glassEnvironment(context, child),
+                  ),
+                ),
+                home: const ThemeSettingsPage(),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('theme-preset-liquid-glass')));
+      await tester.pumpAndSettle();
+      for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+        await tester.tap(find.byKey(ValueKey('theme-mode-${mode.name}')));
+        await tester.pumpAndSettle();
+        final theme = Theme.of(tester.element(find.byType(ThemeSettingsPage)));
+        expect(theme.brightness.name, mode.name);
+        final palette = theme.extension<GlassPalette>()!;
+        final ink = theme.colorScheme.onSurface.computeLuminance();
+        for (final bg in [
+          palette.base,
+          palette.blue,
+          palette.violet,
+          palette.mint,
+          palette.peach,
+          palette.rose,
+          palette.lake,
+        ]) {
+          final luminance = bg.computeLuminance();
+          final contrast = ink > luminance
+              ? (ink + .05) / (luminance + .05)
+              : (luminance + .05) / (ink + .05);
+          expect(contrast, greaterThanOrEqualTo(4.5));
+        }
+      }
+      expect(prefs.values['themePresetId'], liquidGlassPreset.id);
+    });
+  }
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'Liquid Glass academic progress card uses translucent glass in $brightness',
+      (tester) async {
+        const report = PlanCompletion(
+          credits: PlanProgress(required: 160, completed: 112),
+          compulsoryCredits: PlanProgress(required: 110, completed: 88),
+          compulsoryCourses: PlanProgress(required: 40, completed: 32),
+          internalGpa: 3.85,
+          groups: [],
+          extraCourses: [],
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: liquidGlassTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: Builder(
+                builder: (context) => glassEnvironment(context, child),
+              ),
+            ),
+            home: const Scaffold(
+              body: Padding(
+                padding: EdgeInsets.all(16),
+                child: PlanProgressCard(report: report),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(LiquidGlassSurface), findsOneWidget);
+        expect(find.text('112'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Liquid Glass modal sheets, dialogs and floating dock use distinct depth layers in $brightness',
+      (tester) async {
+        expect(GlassLayer.panel.blur, 0);
+        expect(GlassLayer.panel.blur, lessThan(GlassLayer.floatingBar.blur));
+        expect(GlassLayer.floatingBar.blur, lessThan(GlassLayer.modal.blur));
+        expect(GlassLayer.panel.level, lessThan(GlassLayer.floatingBar.level));
+        expect(GlassLayer.floatingBar.level, lessThan(GlassLayer.modal.level));
+
+        double? bodyBottomInset;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: liquidGlassTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: Builder(
+                builder: (context) => glassEnvironment(context, child),
+              ),
+            ),
+            home: Scaffold(
+              extendBody: true,
+              body: Builder(
+                builder: (context) {
+                  bodyBottomInset = MediaQuery.paddingOf(context).bottom;
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FilledButton(
+                          onPressed: () => showDialog<void>(
+                            context: context,
+                            barrierColor: glassModalBarrierColor(context),
+                            builder: (_) => LiquidGlassDialog(
+                              title: const Text('成绩详情'),
+                              content: const Text('95 分'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(context),
+                                  child: const Text('关闭'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          child: const Text('打开弹窗'),
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton(
+                          onPressed: () => showModalBottomSheet<void>(
+                            context: context,
+                            backgroundColor: glassModalSheetBackground(context),
+                            barrierColor: glassModalBarrierColor(context),
+                            builder: (_) => const LiquidGlassSheet(
+                              showDragHandle: true,
+                              child: Padding(
+                                padding: EdgeInsets.all(20),
+                                child: Text('课程详情'),
+                              ),
+                            ),
+                          ),
+                          child: const Text('打开面板'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              bottomNavigationBar: GlassToolbarSurface(
+                child: GlassNavigationIndicator(
+                  index: 0,
+                  count: 2,
+                  child: NavigationBar(
+                    selectedIndex: 0,
+                    onDestinationSelected: (_) {},
+                    destinations: const [
+                      NavigationDestination(
+                        icon: Icon(Icons.calendar_today),
+                        label: '课表',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.school),
+                        label: '学业',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(bodyBottomInset, isNotNull);
+        expect(bodyBottomInset!, greaterThanOrEqualTo(70));
+
+        final dockSurface = tester.widget<LiquidGlassSurface>(
+          find.byKey(const ValueKey('liquid-glass-floating-dock')),
+        );
+        expect(dockSurface.layer, GlassLayer.floatingBar);
+        expect(
+          find.byKey(const ValueKey('liquid-glass-nav-lens')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('打开弹窗'));
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsOneWidget);
+        expect(find.text('成绩详情'), findsOneWidget);
+        final modalSurfaces = tester
+            .widgetList<LiquidGlassSurface>(find.byType(LiquidGlassSurface))
+            .where((surface) => surface.layer == GlassLayer.modal);
+        expect(modalSurfaces, isNotEmpty);
+        // Verify the glass dialog hugs its content instead of stretching full height.
+        final dialogRect = tester.getRect(
+          find.descendant(
+            of: find.byType(Dialog),
+            matching: find.byType(LiquidGlassSurface),
+          ),
+        );
+        expect(dialogRect.height, lessThan(260));
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('打开面板'));
+        await tester.pumpAndSettle();
+        expect(find.text('课程详情'), findsOneWidget);
+        expect(
+          tester
+              .widgetList<LiquidGlassSurface>(find.byType(LiquidGlassSurface))
+              .any((surface) => surface.layer == GlassLayer.modal),
+          isTrue,
+        );
+      },
+    );
+  }
+  test('NEUQ 默认主题保留原有的全局色和登录色', () {
+    final light = defaultThemePreset.build(Brightness.light);
+    final dark = defaultThemePreset.build(Brightness.dark);
+    expect(light.scaffoldBackgroundColor, const Color(0xFFF4F6FA));
+    expect(dark.scaffoldBackgroundColor, const Color(0xFF111720));
+    expect(light.extension<LoginPalette>(), LoginPalette.light);
+    expect(dark.extension<LoginPalette>(), LoginPalette.dark);
+    expect(light.extension<CampusPalette>()?.brand, campusBlue);
+    expect(
+      dark.extension<CampusPalette>()?.availability,
+      const Color(0xFF527EF0),
+    );
+  });
+
   test(
     'settings updates preserve preferences from older installations',
     () async {
@@ -19,14 +318,49 @@ void main() {
       addTearDown(container.dispose);
 
       final settings = await container.read(settingsProvider.future);
-      expect(settings.theme, ThemeMode.dark);
+      final appearance = await container.read(themePreferencesProvider.future);
+      expect(appearance.mode, ThemeMode.dark);
+      expect(appearance.preset, defaultThemePreset);
       expect(settings.reminderMinutes, 10);
       expect(settings.admissionYear, 2024);
 
-      await container.read(settingsProvider.notifier).setTheme(ThemeMode.light);
+      await container
+          .read(themePreferencesProvider.notifier)
+          .setMode(ThemeMode.light);
       expect(preferences.values, {...original, 'theme': 'light'});
     },
   );
+
+  test('主题样式与显示模式独立持久化，未知主题回退到默认', () async {
+    final preferences = _ExistingPreferences()
+      ..values['theme'] = 'invalid'
+      ..values['themePresetId'] = 'removed-preset'
+      ..values['glassReduceTransparency'] = 'true';
+    final overrides = [preferencesProvider.overrideWithValue(preferences)];
+    final first = ProviderContainer.test(overrides: overrides);
+    final initial = await first.read(themePreferencesProvider.future);
+    expect(initial.mode, ThemeMode.system);
+    expect(initial.preset, defaultThemePreset);
+
+    final controller = first.read(themePreferencesProvider.notifier);
+    await expectLater(
+      controller.selectPreset('removed-preset'),
+      throwsArgumentError,
+    );
+    await controller.selectPreset(liquidGlassPreset.id);
+    await controller.setMode(ThemeMode.light);
+    expect(preferences.values['themePresetId'], liquidGlassPreset.id);
+    expect(preferences.values['theme'], 'light');
+
+    final reopened = ProviderContainer.test(overrides: overrides);
+    final restored = await reopened.read(themePreferencesProvider.future);
+    expect(restored.mode, ThemeMode.light);
+    expect(restored.preset, liquidGlassPreset);
+    expect(
+      restored.buildTheme(Brightness.light).extension<GlassPalette>()!.opaque,
+      isFalse,
+    );
+  });
 
   test('考试显示和冲突提醒默认开启，可独立保存到设备', () async {
     final preferences = _ExistingPreferences();
@@ -47,6 +381,37 @@ void main() {
     expect(restored.showExamsInTimetable, isFalse);
     expect(restored.examConflictReminders, isFalse);
     expect(restored.reminderMinutes, 15);
+  });
+
+  test('课表外观限制数值范围并在重新加载后保留设置', () async {
+    final preferences = _ExistingPreferences();
+    final overrides = [preferencesProvider.overrideWithValue(preferences)];
+    final first = ProviderContainer.test(overrides: overrides);
+    expect(
+      await first.read(timetableAppearanceProvider.future),
+      TimetableAppearance.defaults,
+    );
+    await first
+        .read(timetableAppearanceProvider.notifier)
+        .save(
+          TimetableAppearance(
+            periodHeight: -2,
+            cornerRadius: 99,
+            fontSize: 100,
+            centerVertically: true,
+            centerHorizontally: true,
+            showGridLines: false,
+          ),
+        );
+
+    final reopened = ProviderContainer.test(overrides: overrides);
+    final appearance = await reopened.read(timetableAppearanceProvider.future);
+    expect(appearance.periodHeight, TimetableAppearance.minPeriodHeight);
+    expect(appearance.cornerRadius, TimetableAppearance.maxCornerRadius);
+    expect(appearance.fontSize, TimetableAppearance.maxFontSize);
+    expect(appearance.centerVertically, isTrue);
+    expect(appearance.centerHorizontally, isTrue);
+    expect(appearance.showGridLines, isFalse);
   });
 
   test('classroom view preferences survive a new provider scope', () async {

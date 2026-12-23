@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../domain/classroom_filters.dart';
 import '../domain/classrooms.dart';
 
@@ -13,8 +14,12 @@ Future<ClassroomFilter?> showClassroomFilterSheet(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  backgroundColor: Theme.of(context).colorScheme.surface,
-  builder: (_) => ClassroomFilterSheet(floors: floors, initial: initial),
+  backgroundColor: glassModalSheetBackground(context),
+  barrierColor: glassModalBarrierColor(context),
+  builder: (_) => LiquidGlassSheet(
+    topRadius: 26,
+    child: ClassroomFilterSheet(floors: floors, initial: initial),
+  ),
 );
 
 class ClassroomFilterSheet extends StatefulWidget {
@@ -53,76 +58,10 @@ class _ClassroomFilterSheetState extends State<ClassroomFilterSheet> {
           Flexible(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (widget.floors.isNotEmpty) ...[
-                    const _SectionLabel('楼层'),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _ChoiceTag(
-                          key: const ValueKey('classroom-filter-floor-any'),
-                          label: '不限',
-                          selected: _draft.floors.isEmpty,
-                          onTap: () =>
-                              setState(() => _draft = _draft.clearFloors()),
-                        ),
-                        for (final floor in widget.floors)
-                          _ChoiceTag(
-                            key: ValueKey('classroom-filter-floor-$floor'),
-                            label: '$floor层',
-                            brand: true,
-                            selected: _draft.floors.contains(floor),
-                            onTap: () => setState(
-                              () => _draft = _draft.toggleFloor(floor),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                  ],
-                  const _SectionLabel('节次'),
-                  for (final period in classroomPeriods.keys)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 9),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 66,
-                            child: Text(
-                              classroomPeriodLabel(period),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _TriStateSelector(
-                              key: ValueKey('classroom-filter-period-$period'),
-                              value: _draft.filterOf(period),
-                              onChanged: (filter) => setState(
-                                () =>
-                                    _draft = _draft.withPeriod(period, filter),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '楼层之间为「或」，选中的多个节次需同时满足；未设置条件的节次不参与筛选。',
-                    style: TextStyle(
-                      fontSize: 11,
-                      height: 1.45,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+              child: ClassroomFilterControls(
+                floors: widget.floors,
+                value: _draft,
+                onChanged: (next) => setState(() => _draft = next),
               ),
             ),
           ),
@@ -155,6 +94,90 @@ class _ClassroomFilterSheetState extends State<ClassroomFilterSheet> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class ClassroomFilterControls extends StatelessWidget {
+  const ClassroomFilterControls({
+    super.key,
+    required this.floors,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final List<int> floors;
+  final ClassroomFilter value;
+  final ValueChanged<ClassroomFilter> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (floors.isNotEmpty) ...[
+          const _SectionLabel('楼层'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _ChoiceTag(
+                key: const ValueKey('classroom-filter-floor-any'),
+                label: '不限',
+                selected: value.floors.isEmpty,
+                onTap: () => onChanged(value.clearFloors()),
+              ),
+              for (final floor in floors)
+                _ChoiceTag(
+                  key: ValueKey('classroom-filter-floor-$floor'),
+                  label: '$floor层',
+                  brand: true,
+                  selected: value.floors.contains(floor),
+                  onTap: () => onChanged(value.toggleFloor(floor)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+        ],
+        const _SectionLabel('节次'),
+        for (final period in classroomPeriods.keys)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 9),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 66,
+                  child: Text(
+                    classroomPeriodLabel(period),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _TriStateSelector(
+                    key: ValueKey('classroom-filter-period-$period'),
+                    value: value.filterOf(period),
+                    onChanged: (filter) =>
+                        onChanged(value.withPeriod(period, filter)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 6),
+        Text(
+          '楼层之间为「或」，选中的多个节次需同时满足；未设置条件的节次不参与筛选。',
+          style: TextStyle(
+            fontSize: 11,
+            height: 1.45,
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -227,7 +250,7 @@ class _ChoiceTag extends StatelessWidget {
     final background = !selected
         ? Colors.transparent
         : brand
-        ? campusBlue
+        ? CampusPalette.of(context).brand
         : colors.surfaceContainerHigh;
     final foreground = !selected
         ? colors.onSurfaceVariant
@@ -325,7 +348,7 @@ class _TriStateSegment extends StatelessWidget {
     final background = !selected
         ? Colors.transparent
         : brand
-        ? campusBlue
+        ? CampusPalette.of(context).brand
         : colors.surface;
     final foreground = !selected
         ? colors.onSurfaceVariant

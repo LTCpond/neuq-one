@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/time/neuq_periods.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../../../core/widgets/campus_segmented_picker.dart';
+import '../../../core/widgets/responsive.dart';
 import '../../../core/widgets/screen.dart';
 import '../data/classroom_filter_state.dart';
 import '../data/classroom_view_preferences.dart';
@@ -137,150 +139,232 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
     };
     final floors = classroomFloorOptions(knownRooms);
     final applied = filter.retainFloors(floors);
-    final schedule = slots == null ? null : classroomScheduleAt(slots, now);
-    final result = schedule == null || !applied.isActive
+    final displaySchedule = slots == null
         ? null
-        : filterClassrooms(schedule, applied, knownRooms: knownRooms);
+        : classroomScheduleAt(slots, now, includeHistorical: true);
+    final result = slots == null || !applied.isActive
+        ? null
+        : filterClassrooms(
+            classroomScheduleAt(slots, now),
+            applied,
+            knownRooms: knownRooms,
+          );
 
     final colors = Theme.of(context).colorScheme;
     final caption = Theme.of(context).textTheme.bodySmall!
         .copyWith(fontSize: 11, color: colors.onSurfaceVariant);
     void refresh() => _refresh(force: true);
 
-    return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: BackButton(
-                style: IconButton.styleFrom(
-                  alignment: Alignment.centerLeft,
-                  minimumSize: const Size.square(36),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  padding: const EdgeInsets.only(left: 1),
+    final tablet = CampusWindow.of(context).hasRail;
+    Widget datePicker({bool expanded = false}) => Semantics(
+      label: '选择查询日期',
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<DateTime>(
+          value: selected,
+          isExpanded: expanded,
+          isDense: true,
+          iconSize: 15,
+          iconEnabledColor: colors.onSurfaceVariant,
+          style: caption.copyWith(fontSize: 12),
+          selectedItemBuilder: (context) => [
+            for (final date in dates)
+              Text(
+                '${shortDate(date)} · ${weekdayLabel(date.weekday).replaceFirst('周', '星期')}',
+              ),
+          ],
+          items: [
+            for (final date in dates)
+              DropdownMenuItem(
+                value: date,
+                child: Text(
+                  date == _today
+                      ? '今天 · ${shortDate(date)}'
+                      : '${shortDate(date)} · ${weekdayLabel(date.weekday)}',
                 ),
               ),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const CampusPageTitle('空教室'),
-                      const SizedBox(height: 4),
-                      Semantics(
-                        label: '选择查询日期',
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<DateTime>(
-                            value: selected,
-                            isDense: true,
-                            iconSize: 15,
-                            iconEnabledColor: colors.onSurfaceVariant,
-                            style: caption.copyWith(fontSize: 12),
-                            selectedItemBuilder: (context) => [
-                              for (final date in dates)
-                                Text(
-                                  '${shortDate(date)} · ${weekdayLabel(date.weekday).replaceFirst('周', '星期')}',
-                                ),
-                            ],
-                            items: [
-                              for (final date in dates)
-                                DropdownMenuItem(
-                                  value: date,
-                                  child: Text(
-                                    date == _today
-                                        ? '今天 · ${shortDate(date)}'
-                                        : '${shortDate(date)} · ${weekdayLabel(date.weekday)}',
+          ],
+          onChanged: (date) =>
+              selection.selectDate(date == _today ? null : date),
+        ),
+      ),
+    );
+
+    void changeBuilding(CampusBuilding next) {
+      selection.selectBuilding(next);
+      filterController.retainFloors(
+        classroomFloorOptions({
+          for (final slot
+              in day?.buildings[next]?.values ?? const <ClassroomSlot>[])
+            ...?slot.rooms,
+        }),
+      );
+    }
+
+    final refreshButton = CampusRefreshButton(
+      tooltip: '刷新空教室',
+      isLoading: state.isLoading,
+      onPressed: refresh,
+    );
+
+    return Scaffold(
+      appBar: tablet
+          ? AppBar(
+              title: const CampusPageTitle('空教室'),
+              actions: [refreshButton],
+            )
+          : null,
+      body: SafeArea(
+        child: CampusPanes(
+          leading: true,
+          gap: 0,
+          sideWidth: (width) => (width * .32).clamp(226.0, 330.0),
+          side: tablet
+              ? ListView(
+                  primary: false,
+                  key: const PageStorageKey('classroom-filters'),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 0, 24),
+                  children: [
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const CampusSectionHeading('查询条件'),
+                            const SizedBox(height: 12),
+                            const Text('日期'),
+                            datePicker(expanded: true),
+                            const SizedBox(height: 12),
+                            const Text('教学楼'),
+                            DropdownButton<CampusBuilding>(
+                              isExpanded: true,
+                              value: view.building,
+                              items: [
+                                for (final building in CampusBuilding.values)
+                                  DropdownMenuItem(
+                                    value: building,
+                                    child: Text(building.label),
                                   ),
-                                ),
-                            ],
-                            onChanged: (date) => selection.selectDate(
-                              date == _today ? null : date,
+                              ],
+                              onChanged: (value) {
+                                if (value != null) changeBuilding(value);
+                              },
                             ),
-                          ),
+                            const SizedBox(height: 14),
+                            ClassroomFilterControls(
+                              floors: floors,
+                              value: applied,
+                              onChanged: filterController.apply,
+                            ),
+                            const SizedBox(height: 14),
+                            OutlinedButton(
+                              onPressed: applied.isActive
+                                  ? filterController.clear
+                                  : null,
+                              child: const Text('重置筛选'),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
+                  ],
+                )
+              : null,
+          main: ListView(
+            key: const PageStorageKey('classroom-results'),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            children: [
+              if (tablet) ...[
+                CampusSectionHeading(view.building.label),
+                const SizedBox(height: 5),
+              ] else ...[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: BackButton(
+                    style: IconButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      minimumSize: const Size.square(36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.only(left: 1),
+                    ),
                   ),
                 ),
-                CampusRefreshButton(
-                  tooltip: '刷新空教室',
-                  isLoading: state.isLoading,
-                  onPressed: refresh,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const CampusPageTitle('空教室'),
+                          const SizedBox(height: 4),
+                          datePicker(),
+                        ],
+                      ),
+                    ),
+                    refreshButton,
+                  ],
                 ),
+                const SizedBox(height: 8),
+                CampusSegmentedPicker<CampusBuilding>(
+                  values: CampusBuilding.values,
+                  selected: view.building,
+                  labelOf: (building) => building.label,
+                  onChanged: changeBuilding,
+                ),
+                const SizedBox(height: 8),
               ],
-            ),
-            const SizedBox(height: 8),
-            CampusSegmentedPicker<CampusBuilding>(
-              values: CampusBuilding.values,
-              selected: view.building,
-              labelOf: (building) => building.label,
-              onChanged: (next) {
-                selection.selectBuilding(next);
-                filterController.retainFloors(
-                  classroomFloorOptions({
-                    for (final slot
-                        in day?.buildings[next]?.values ??
-                            const <ClassroomSlot>[])
-                      ...?slot.rooms,
-                  }),
-                );
-              },
-            ),
-            const SizedBox(height: 8),
-            if (updated != null)
-              Text('数据更新于 ${_collectionTime(updated)}', style: caption),
-            if (building.status == ClassroomBuildingStatus.partial)
-              Text('部分时段数据未更新', style: caption),
-            if (slots != null &&
-                building.status == ClassroomBuildingStatus.unavailable)
-              Text('此楼栋所选日期的时段数据均不可用', style: caption),
-            if (state.isLoading) Text('正在更新空教室数据', style: caption),
-            if (state.refreshFailed && state.snapshot != null)
+              if (updated != null)
+                Text('数据更新于 ${_collectionTime(updated)}', style: caption),
+              if (building.status == ClassroomBuildingStatus.partial)
+                Text('部分时段数据未更新', style: caption),
+              if (slots != null &&
+                  building.status == ClassroomBuildingStatus.unavailable)
+                Text('此楼栋所选日期的时段数据均不可用', style: caption),
+              if (state.isLoading) Text('正在更新空教室数据', style: caption),
+              if (state.refreshFailed && state.snapshot != null)
+                Text(
+                  updated != null
+                      ? '更新失败，正在显示已有记录'
+                      : '更新失败，快照生成于 ${_collectionTime(state.snapshot!.generatedAt)}',
+                  style: caption,
+                ),
+              const SizedBox(height: 10),
+              if (slots != null && displaySchedule != null)
+                ..._schedule(
+                  slots: slots,
+                  schedule: displaySchedule,
+                  now: now,
+                  view: view,
+                  status: building.status,
+                  selectTable: selection.selectTable,
+                  filter: applied,
+                  floors: floors,
+                  result: result,
+                  inlineFilter: tablet,
+                )
+              else if (state.isLoading)
+                DataPanel<void>(
+                  value: const AsyncLoading(),
+                  retry: refresh,
+                  builder: (_) => const SizedBox.shrink(),
+                )
+              else
+                StatePanel(
+                  '空教室数据暂不可用',
+                  '所选日期和楼栋暂无可用数据，请稍后重试。',
+                  icon: Icons.meeting_room_outlined,
+                  action: OutlinedButton(
+                    onPressed: refresh,
+                    child: const Text('重试'),
+                  ),
+                ),
+              const SizedBox(height: 16),
               Text(
-                updated != null
-                    ? '更新失败，正在显示离线缓存'
-                    : '更新失败，离线快照生成于 ${_collectionTime(state.snapshot!.generatedAt)}',
+                '数据由 NEUQ One Data 提供，来源于学校教务系统，仅供参考，实际教室安排以学校通知为准。',
                 style: caption,
               ),
-            const SizedBox(height: 10),
-            if (slots != null && schedule != null)
-              ..._schedule(
-                slots: slots,
-                schedule: schedule,
-                now: now,
-                view: view,
-                status: building.status,
-                selectTable: selection.selectTable,
-                filter: applied,
-                floors: floors,
-                result: result,
-              )
-            else if (state.isLoading)
-              DataPanel<void>(
-                value: const AsyncLoading(),
-                retry: refresh,
-                builder: (_) => const SizedBox.shrink(),
-              )
-            else
-              StatePanel(
-                '空教室数据暂不可用',
-                '所选日期和楼栋暂无可用数据，请稍后重试。',
-                icon: Icons.meeting_room_outlined,
-                action: OutlinedButton(
-                  onPressed: refresh,
-                  child: const Text('重试'),
-                ),
-              ),
-            const SizedBox(height: 16),
-            Text(
-              '数据由 NEUQ One Data 提供，来源于学校教务系统，仅供参考，实际教室安排以学校通知为准。',
-              style: caption,
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -309,6 +393,7 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
     required ClassroomFilter filter,
     required List<int> floors,
     required ClassroomFilterResult? result,
+    required bool inlineFilter,
   }) {
     final groupByFloor = floors.isNotEmpty;
     final matched = result?.rooms.toSet();
@@ -319,12 +404,14 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
         children: [
           Expanded(child: CampusSectionHeading(view.table ? '教室空闲表' : '分时段查询')),
           _ScheduleViewToggle(showTable: view.table, onChanged: selectTable),
-          const SizedBox(width: 8),
-          _FilterButton(
-            active: filter.isActive,
-            count: filter.conditionCount,
-            onPressed: openFilter,
-          ),
+          if (!inlineFilter) ...[
+            const SizedBox(width: 8),
+            _FilterButton(
+              active: filter.isActive,
+              count: filter.conditionCount,
+              onPressed: openFilter,
+            ),
+          ],
         ],
       ),
       if (filter.isActive && result != null) ...[
@@ -349,8 +436,8 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
           '当前筛选没有匹配的教室，可以调整条件或清除筛选。',
           icon: Icons.filter_alt_off_outlined,
           action: OutlinedButton(
-            onPressed: openFilter,
-            child: const Text('调整筛选'),
+            onPressed: inlineFilter ? controller.clear : openFilter,
+            child: Text(inlineFilter ? '清除筛选' : '调整筛选'),
           ),
         )
       else if (view.table)
@@ -361,7 +448,7 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
           matchedRooms: result?.rooms,
         )
       else ...[
-        const _RoomLegend(),
+        _RoomLegend(showHistory: schedule.historicalPeriods.isNotEmpty),
         const SizedBox(height: 14),
         for (final start in schedule.groupStarts)
           _periodGroup(
@@ -388,25 +475,19 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
     final status = slot?.statusAt(now) ?? ClassroomSlotStatus.unavailable;
     final historical = status == ClassroomSlotStatus.stale;
     final collected = slot?.collectedAt;
-    final free = historical
-        ? [
-            for (final name in slot?.rooms ?? const <String>{})
-              (name: name, availability: ClassroomAvailability.partial),
-          ]
-        : schedule.forPeriod(start) ?? const <FreeClassroom>[];
+    final free = schedule.forPeriod(start) ?? const <FreeClassroom>[];
     final rooms = matched == null
         ? free
         : [
             for (final room in free)
               if (matched.contains(room.name)) room,
           ];
-    final empty = matched != null
-        ? '该时段没有匹配的空闲教室'
-        : switch (status) {
-            ClassroomSlotStatus.success => '这一时段暂无空教室',
-            ClassroomSlotStatus.stale => '上次采集时未发现空教室',
-            ClassroomSlotStatus.unavailable => '当前时段暂无可用数据',
-          };
+    final empty = switch (status) {
+      ClassroomSlotStatus.unavailable => '当前时段暂无可用数据',
+      ClassroomSlotStatus.stale when free.isEmpty => '上次采集时未发现空教室',
+      _ when matched != null => '该时段没有匹配的空闲教室',
+      _ => '这一时段暂无空教室',
+    };
     final timestamp = collected == null
         ? null
         : '采集于 ${_collectionTime(collected)}';
@@ -418,6 +499,10 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
       empty: empty,
       timestamp: timestamp,
       historical: historical,
+      historicalTags: {
+        for (final availability in ClassroomAvailability.values)
+          if (schedule.usesHistoricalData(start, availability)) availability,
+      },
       groupByFloor: groupByFloor,
     );
   }
@@ -437,7 +522,53 @@ class _ScheduleViewToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final items = [
+      (false, Icons.format_list_bulleted, '时间轴视图'),
+      (true, Icons.grid_on, '表格视图'),
+    ];
+    if (glass != null) {
+      return SizedBox(
+        width: 92,
+        height: 40,
+        child: LiquidGlassSlidingControl(
+          index: showTable ? 1 : 0,
+          count: 2,
+          onSelected: (index) => onChanged(index == 1),
+          trackRadius: 999,
+          lensRadius: 999,
+          padding: const EdgeInsets.all(3),
+          child: Row(
+            children: [
+              for (final (table, icon, label) in items)
+                Expanded(
+                  child: Semantics(
+                    selected: showTable == table,
+                    child: Tooltip(
+                      message: label,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => onChanged(table),
+                        child: Center(
+                          child: Icon(
+                            icon,
+                            size: 19,
+                            color: showTable == table
+                                ? colors.onSurface
+                                : colors.onSurface.withValues(alpha: .64),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
     return Material(
       color: colors.surfaceContainerHigh,
       borderRadius: BorderRadius.circular(12),
@@ -446,10 +577,7 @@ class _ScheduleViewToggle extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final (table, icon, label) in [
-              (false, Icons.format_list_bulleted, '时间轴视图'),
-              (true, Icons.grid_on, '表格视图'),
-            ])
+            for (final (table, icon, label) in items)
               Semantics(
                 selected: showTable == table,
                 child: IconButton(
@@ -501,7 +629,9 @@ const _roomStatuses = {
 }
 
 class _RoomLegend extends StatelessWidget {
-  const _RoomLegend();
+  const _RoomLegend({required this.showHistory});
+
+  final bool showHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -536,6 +666,22 @@ class _RoomLegend extends StatelessWidget {
               ],
             ),
           ),
+        if (showHistory)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.history_rounded,
+                size: 12,
+                color: colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '历史记录 · 仅供参考',
+                style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
+              ),
+            ],
+          ),
       ],
     );
   }
@@ -549,6 +695,7 @@ class _PeriodCard extends StatelessWidget {
     required this.empty,
     required this.timestamp,
     required this.historical,
+    required this.historicalTags,
     required this.groupByFloor,
   });
 
@@ -558,6 +705,7 @@ class _PeriodCard extends StatelessWidget {
   final String empty;
   final String? timestamp;
   final bool historical;
+  final Set<ClassroomAvailability> historicalTags;
   final bool groupByFloor;
 
   @override
@@ -585,15 +733,15 @@ class _PeriodCard extends StatelessWidget {
                 : const Color(0xFFCCD7EC),
           ),
         ),
-        const Positioned(
+        Positioned(
           left: 7,
           top: 12,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: campusBlue,
+              color: CampusPalette.of(context).brand,
               shape: BoxShape.circle,
             ),
-            child: SizedBox.square(dimension: 11),
+            child: const SizedBox.square(dimension: 11),
           ),
         ),
         Padding(
@@ -664,7 +812,12 @@ class _PeriodCard extends StatelessWidget {
                                 runSpacing: 5,
                                 children: [
                                   for (final room in byFloor[floor]!)
-                                    _RoomTag(room, historical: historical),
+                                    _RoomTag(
+                                      room,
+                                      historical: historicalTags.contains(
+                                        room.availability,
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -693,7 +846,7 @@ class _RoomTag extends StatelessWidget {
     final (background, foreground) = _roomColors(colors, room.availability);
     return Semantics(
       label:
-          '${room.name}，${historical ? '上次记录为空闲' : _roomStatuses[room.availability]}',
+          '${room.name}，${historical ? '历史记录，' : ''}${_roomStatuses[room.availability]}',
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -704,14 +857,26 @@ class _RoomTag extends StatelessWidget {
           constraints: const BoxConstraints(minWidth: 48, minHeight: 26),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Text(
-              room.name,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: foreground,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (historical) ...[
+                  Icon(Icons.history_rounded, size: 12, color: foreground),
+                  const SizedBox(width: 4),
+                ],
+                Flexible(
+                  child: Text(
+                    room.name,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: foreground,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -739,7 +904,7 @@ class _ClassroomTable extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final dark = colors.brightness == Brightness.dark;
-    final freeColor = dark ? const Color(0xFF527EF0) : campusBlue;
+    final freeColor = CampusPalette.of(context).availability;
     final unknownColor = dark
         ? const Color(0xFF3B4759)
         : const Color(0xFFDCE1E9);
@@ -775,6 +940,8 @@ class _ClassroomTable extends StatelessWidget {
             children: [
               _MatrixLegendItem(color: freeColor, label: '空闲'),
               const Text('空白 · 非空闲'),
+              if (schedule.historicalPeriods.isNotEmpty)
+                const Text('历史列 · 仅供参考'),
             ],
           ),
         ),
@@ -801,6 +968,10 @@ class _ClassroomTable extends StatelessWidget {
                               _TableLabel(
                                 '$period–${period + schedule.periodsPerGroup - 1}',
                                 header: true,
+                                historicalAt:
+                                    schedule.historicalPeriods.contains(period)
+                                    ? slots[period]?.collectedAt
+                                    : null,
                               ),
                           ],
                         ),
@@ -812,15 +983,26 @@ class _ClassroomTable extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.all(12),
                           child: Text(
-                            schedule.complete ? '所选日期暂无空教室' : '暂无可用教室记录',
+                            !schedule.complete
+                                ? '暂无可用教室记录'
+                                : schedule.historicalPeriods.isNotEmpty
+                                ? '上次采集时未发现空教室'
+                                : '所选日期暂无空教室',
                           ),
                         ),
                       )
                     else
                       ConstrainedBox(
                         constraints: BoxConstraints(
-                          maxHeight: (MediaQuery.sizeOf(context).height * .46)
-                              .clamp(180.0, 400.0),
+                          maxHeight: CampusWindow.of(context).hasRail
+                              ? (MediaQuery.sizeOf(context).height * .67).clamp(
+                                  180.0,
+                                  720.0,
+                                )
+                              : (MediaQuery.sizeOf(context).height * .46).clamp(
+                                  180.0,
+                                  400.0,
+                                ),
                         ),
                         child: SingleChildScrollView(
                           primary: false,
@@ -855,6 +1037,8 @@ class _ClassroomTable extends StatelessWidget {
                                           available: schedule
                                               .freeByPeriod[period]
                                               ?.contains(room),
+                                          historical: schedule.historicalPeriods
+                                              .contains(period),
                                           freeColor: freeColor,
                                           unknownColor: unknownColor,
                                         ),
@@ -877,28 +1061,51 @@ class _ClassroomTable extends StatelessWidget {
 }
 
 class _TableLabel extends StatelessWidget {
-  const _TableLabel(this.label, {this.header = false});
+  const _TableLabel(this.label, {this.header = false, this.historicalAt});
 
   final String label;
   final bool header;
+  final DateTime? historicalAt;
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: BoxConstraints(minHeight: header ? 42 : 36),
-    child: Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: header ? 11 : 13,
-            fontWeight: FontWeight.w700,
+  Widget build(BuildContext context) {
+    final lastCollected = historicalAt;
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: header ? 42 : 36),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: header ? 11 : 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (lastCollected != null)
+                Text(
+                  '历史',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
           ),
         ),
       ),
-    ),
-  );
+    );
+    return lastCollected == null
+        ? content
+        : Tooltip(
+            message: '上次采集于 ${campusDateTimeLabel(lastCollected)}',
+            child: content,
+          );
+  }
 }
 
 class _AvailabilityCell extends StatelessWidget {
@@ -906,6 +1113,7 @@ class _AvailabilityCell extends StatelessWidget {
     required this.room,
     required this.period,
     required this.available,
+    required this.historical,
     required this.freeColor,
     required this.unknownColor,
   });
@@ -913,6 +1121,7 @@ class _AvailabilityCell extends StatelessWidget {
   final String room;
   final int period;
   final bool? available;
+  final bool historical;
   final Color freeColor;
   final Color unknownColor;
 
@@ -924,7 +1133,7 @@ class _AvailabilityCell extends StatelessWidget {
       null => '暂无有效数据',
     };
     return Semantics(
-      label: '$room，第 $period 节开始，$status',
+      label: '$room，第 $period 节开始，${historical ? '历史记录，' : ''}$status',
       excludeSemantics: true,
       child: available == false
           ? const SizedBox.expand()

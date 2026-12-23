@@ -1,7 +1,72 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_motion.dart';
+
 const campusBlue = Color(0xFF2459E0);
 const campusLime = Color(0xFFD6F36C);
+
+/// Colors shared by campus surfaces whose contrast differs from ColorScheme.
+@immutable
+class CampusPalette extends ThemeExtension<CampusPalette> {
+  const CampusPalette({
+    required this.brand,
+    required this.highlight,
+    required this.navigationSelection,
+    required this.availability,
+  });
+
+  static const light = CampusPalette(
+    brand: campusBlue,
+    highlight: campusLime,
+    navigationSelection: Color(0xFFE0E8FF),
+    availability: campusBlue,
+  );
+  static const dark = CampusPalette(
+    brand: campusBlue,
+    highlight: campusLime,
+    navigationSelection: Color(0xFF23375E),
+    availability: Color(0xFF527EF0),
+  );
+
+  final Color brand;
+  final Color highlight;
+  final Color navigationSelection;
+  final Color availability;
+
+  static CampusPalette of(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.extension<CampusPalette>() ??
+        (theme.brightness == Brightness.dark ? dark : light);
+  }
+
+  @override
+  CampusPalette copyWith({
+    Color? brand,
+    Color? highlight,
+    Color? navigationSelection,
+    Color? availability,
+  }) => CampusPalette(
+    brand: brand ?? this.brand,
+    highlight: highlight ?? this.highlight,
+    navigationSelection: navigationSelection ?? this.navigationSelection,
+    availability: availability ?? this.availability,
+  );
+
+  @override
+  CampusPalette lerp(covariant CampusPalette? other, double t) {
+    if (other == null) return this;
+    return CampusPalette(
+      brand: Color.lerp(brand, other.brand, t)!,
+      highlight: Color.lerp(highlight, other.highlight, t)!,
+      navigationSelection: Color.lerp(
+        navigationSelection,
+        other.navigationSelection,
+        t,
+      )!,
+      availability: Color.lerp(availability, other.availability, t)!,
+    );
+  }
+}
 
 /// Semantic colors for the login surface only.
 ///
@@ -204,36 +269,139 @@ ThemeData appTheme(Brightness brightness) {
       'Noto Sans CJK SC',
       'Microsoft YaHei',
     ],
-    extensions: [dark ? LoginPalette.dark : LoginPalette.light],
+    extensions: [
+      dark ? LoginPalette.dark : LoginPalette.light,
+      dark ? CampusPalette.dark : CampusPalette.light,
+    ],
   );
+  ButtonStyle pressScaleStyle([ButtonStyle? existing]) {
+    final baseStyle = existing ?? const ButtonStyle();
+    return baseStyle.copyWith(
+      animationDuration: CampusMotion.pressDuration,
+      foregroundBuilder: (context, states, child) => AnimatedScale(
+        duration: CampusMotion.duration(context, CampusMotion.pressDuration),
+        curve: CampusMotion.easeOutCurve,
+        scale: states.contains(WidgetState.pressed) ? .97 : 1,
+        child: child,
+      ),
+    );
+  }
+
   return base.copyWith(
     scaffoldBackgroundColor: background,
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(
+          backgroundColor: background,
+        ),
+        TargetPlatform.iOS: FadeForwardsPageTransitionsBuilder(
+          backgroundColor: background,
+        ),
+        TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(
+          backgroundColor: background,
+        ),
+        TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(
+          backgroundColor: background,
+        ),
+        TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(
+          backgroundColor: background,
+        ),
+      },
+    ),
     appBarTheme: const AppBarTheme(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
       centerTitle: false,
     ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: pressScaleStyle(
+        ButtonStyle(
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+          ),
+        ),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: pressScaleStyle(
+        ButtonStyle(
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+          ),
+        ),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: pressScaleStyle(
+        ButtonStyle(
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+          ),
+        ),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(style: pressScaleStyle()),
+    iconButtonTheme: IconButtonThemeData(style: pressScaleStyle()),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: surface,
       surfaceTintColor: Colors.transparent,
       indicatorColor: Colors.transparent,
-      height: 58,
+      height: 60,
       labelPadding: const EdgeInsets.only(top: 2),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(
           fontSize: 11,
           height: 1.1,
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           color: selected ? blue : muted,
         );
       }),
     ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: line.withValues(alpha: dark ? .75 : .8)),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: line.withValues(alpha: dark ? .75 : .85)),
+      ),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: surface,
+      surfaceTintColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: 640),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+    ),
     cardTheme: CardThemeData(
       color: colors.surface,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: line.withValues(alpha: dark ? .55 : .7),
+          width: .75,
+        ),
+      ),
     ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,

@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/widgets/responsive.dart';
 import '../../../core/storage/picker_cache.dart';
 import '../../../core/widgets/screen.dart';
 import '../data/campus_mail.dart';
@@ -12,7 +13,8 @@ Future<void> openMailComposer(
   String subject = '',
   String body = '',
   String? inReplyTo,
-}) => Navigator.of(context).push<void>(
+  bool rootNavigator = false,
+}) => Navigator.of(context, rootNavigator: rootNavigator).push<void>(
   MaterialPageRoute(
     fullscreenDialog: true,
     builder: (context) => _MailComposePage(
@@ -154,79 +156,85 @@ class _MailComposePageState extends State<_MailComposePage> {
           ),
         ],
       ),
-      body: SafeArea(
-        top: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          children: [
-            if (_sending) const LinearProgressIndicator(),
-            Row(
-              children: [
-                Expanded(child: _address(_to, '收件人')),
-                Semantics(
-                  expanded: _more,
-                  child: TextButton(
-                    onPressed: _sending
-                        ? null
-                        : () => setState(() => _more = !_more),
-                    child: const Text('抄送／密送'),
-                  ),
-                ),
-              ],
-            ),
-            const Divider(height: 1),
-            if (_more) ...[
-              _address(_cc, '抄送'),
-              const Divider(height: 1),
-              _address(_bcc, '密送'),
-              const Divider(height: 1),
-            ],
-            TextField(
-              controller: _subject,
-              enabled: !_sending,
-              maxLength: 250,
-              textInputAction: TextInputAction.next,
-              decoration: _decoration('主题').copyWith(counterText: ''),
-            ),
-            const Divider(height: 1),
-            TextField(
-              controller: _body,
-              enabled: !_sending,
-              keyboardType: TextInputType.multiline,
-              minLines: 8,
-              maxLines: null,
-              decoration: _decoration('正文').copyWith(alignLabelWithHint: true),
-            ),
-            for (final file in _attachments)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.attach_file),
-                    title: Text(
-                      file.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: IconButton(
-                      tooltip: '移除附件',
-                      icon: const Icon(Icons.close),
+      body: CampusContentWidth(
+        maxWidth: 760,
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            children: [
+              if (_sending) const LinearProgressIndicator(),
+              Row(
+                children: [
+                  Expanded(child: _address(_to, '收件人')),
+                  Semantics(
+                    expanded: _more,
+                    child: TextButton(
                       onPressed: _sending
                           ? null
-                          : () => _removeAttachment(file),
+                          : () => setState(() => _more = !_more),
+                      child: const Text('抄送／密送'),
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 1),
+              if (_more) ...[
+                _address(_cc, '抄送'),
+                const Divider(height: 1),
+                _address(_bcc, '密送'),
+                const Divider(height: 1),
+              ],
+              TextField(
+                controller: _subject,
+                enabled: !_sending,
+                maxLength: 250,
+                textInputAction: TextInputAction.next,
+                decoration: _decoration('主题').copyWith(counterText: ''),
+              ),
+              const Divider(height: 1),
+              TextField(
+                controller: _body,
+                enabled: !_sending,
+                keyboardType: TextInputType.multiline,
+                minLines: 8,
+                maxLines: null,
+                decoration: _decoration('正文')
+                    .copyWith(alignLabelWithHint: true),
+              ),
+              for (final file in _attachments)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.attach_file),
+                      title: Text(
+                        file.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: IconButton(
+                        tooltip: '移除附件',
+                        icon: const Icon(Icons.close),
+                        onPressed: _sending
+                            ? null
+                            : () => _removeAttachment(file),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            if (_error case final String error)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+              if (_error case final String error)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    error,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     ),

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/editor.dart';
 import '../../../core/widgets/screen.dart';
@@ -48,6 +49,7 @@ Future<void> showExamEditor(
   Exam? exam,
 }) => showDialog<void>(
   context: context,
+  barrierColor: glassModalBarrierColor(context),
   builder: (context) =>
       _ExamEditor(repository: repository, subjects: subjects, exam: exam),
 );
@@ -182,20 +184,32 @@ class _ExamEditorState extends ConsumerState<_ExamEditor> {
   }
 
   InputDecoration _fieldDecoration(BuildContext context, String label) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
     final border = OutlineInputBorder(
-      borderSide: BorderSide.none,
+      borderSide: glass != null
+          ? BorderSide(
+              color: glass.rim.withValues(alpha: glass.isDark ? .38 : .82),
+            )
+          : BorderSide.none,
+      borderRadius: BorderRadius.circular(12),
+    );
+    final focusedBorder = OutlineInputBorder(
+      borderSide: glass != null
+          ? BorderSide(color: colors.primary, width: 1.5)
+          : BorderSide.none,
       borderRadius: BorderRadius.circular(12),
     );
     return InputDecoration(
       labelText: label,
       filled: true,
-      fillColor: colors.surfaceContainerHigh,
+      fillColor: glass != null ? glass.fill(1) : colors.surfaceContainerHigh,
       border: border,
       enabledBorder: border,
-      focusedBorder: border,
+      focusedBorder: focusedBorder,
       errorBorder: border,
-      focusedErrorBorder: border,
+      focusedErrorBorder: focusedBorder,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
     );
   }
@@ -349,7 +363,9 @@ class _ExamValueField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
     return SizedBox(
       width: double.infinity,
       child: Semantics(
@@ -357,8 +373,17 @@ class _ExamValueField extends StatelessWidget {
         label: '$label $value',
         excludeSemantics: true,
         child: Material(
-          color: colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(12),
+          color: glass != null ? glass.fill(1) : colors.surfaceContainerHigh,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: glass != null
+                ? BorderSide(
+                    color: glass.rim.withValues(
+                      alpha: glass.isDark ? .38 : .82,
+                    ),
+                  )
+                : BorderSide.none,
+          ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,

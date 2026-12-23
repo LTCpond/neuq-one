@@ -7,6 +7,7 @@ import '../../../core/network/campus_access/campus_access_providers.dart';
 import '../../../core/network/campus_access/campus_resource.dart';
 import '../../../core/network/campus_access/webvpn_session_manager.dart';
 import '../../../core/network/official_browser.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/widgets/screen.dart';
 
 final campusVerificationBrowserProvider = Provider((_) => openOfficialPage);
@@ -21,7 +22,8 @@ class _CampusDialog {
     try {
       return await showDialog<bool>(
             context: context,
-            builder: (context) => AlertDialog(
+            barrierColor: glassModalBarrierColor(context),
+            builder: (context) => LiquidGlassDialog(
               title: Text(consent ? '允许按需验证' : '需要学校身份验证'),
               content: Text(
                 consent

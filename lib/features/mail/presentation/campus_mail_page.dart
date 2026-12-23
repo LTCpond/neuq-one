@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/network/official_browser.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../../../core/widgets/editor.dart';
+import '../../../core/widgets/responsive.dart';
 import '../../../core/widgets/screen.dart';
 import '../data/campus_mail.dart';
 import 'mail_compose_page.dart';
@@ -43,6 +45,8 @@ class _Mailbox extends StatefulWidget {
 class _MailboxState extends State<_Mailbox> {
   final _searchText = TextEditingController();
   final _selected = <MailMessageId>{};
+  final _readerNavigator = GlobalKey<NavigatorState>();
+  MailPreview? _openMessage;
   String? _address;
   String? _folder;
   String _query = '';
@@ -172,6 +176,7 @@ class _MailboxState extends State<_Mailbox> {
         _query = '';
         _error = null;
         _selected.clear();
+        _openMessage = null;
       });
     } catch (_) {
       if (mounted) showMessage(context, '无法移除邮箱设置，请重试。');
@@ -188,6 +193,7 @@ class _MailboxState extends State<_Mailbox> {
     setState(() {
       _query = query;
       _list = null;
+      _openMessage = null;
     });
     unawaited(_load());
   }
@@ -198,41 +204,56 @@ class _MailboxState extends State<_Mailbox> {
       for (final folder in _folders)
         if (folder.id != exclude) folder,
     ];
+    final isGlass = Theme.of(context).extension<GlassPalette>() != null;
     return showModalBottomSheet<MailFolder>(
       context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-            ),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                children: [
-                  for (final folder in options)
-                    ListTile(
-                      leading: Icon(_folderIcon(folder)),
-                      title: Text(folder.name),
-                      selected: folder.id == _folder,
-                      selectedTileColor: Theme.of(context)
-                          .colorScheme
-                          .primaryContainer,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      onTap: () => Navigator.pop(context, folder),
-                    ),
-                ],
+      showDragHandle: !isGlass,
+      backgroundColor: glassModalSheetBackground(context),
+      barrierColor: glassModalBarrierColor(context),
+      builder: (context) => LiquidGlassSheet(
+        showDragHandle: isGlass,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               ),
-            ),
-          ],
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  children: [
+                    for (final folder in options)
+                      ListTile(
+                        leading: Icon(_folderIcon(folder)),
+                        title: Text(folder.name),
+                        selected: folder.id == _folder,
+                        selectedTileColor: isGlass
+                            ? Theme.of(context)
+                                  .extension<GlassPalette>()!
+                                  .tintedFill(
+                                    Theme.of(context).colorScheme.primary,
+                                    level: 2,
+                                    strength: .14,
+                                  )
+                            : Theme.of(context).colorScheme.primaryContainer,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        onTap: () => Navigator.pop(context, folder),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -247,6 +268,7 @@ class _MailboxState extends State<_Mailbox> {
       _query = '';
       _list = null;
       _selected.clear();
+      _openMessage = null;
     });
     await _load();
   }
@@ -310,6 +332,7 @@ class _MailboxState extends State<_Mailbox> {
         hasMore: list.hasMore,
       );
       _selected.removeAll(removed);
+      if (removed.contains(_openMessage?.id)) _openMessage = null;
     });
   }
 
@@ -398,16 +421,7 @@ class _MailboxState extends State<_Mailbox> {
     try {
       await widget.repository.setStarred(message.id, !message.starred);
       if (!mounted) return;
-      setState(() {
-        messages[index] = (
-          id: message.id,
-          sender: message.sender,
-          subject: message.subject,
-          date: message.date,
-          seen: message.seen,
-          starred: !message.starred,
-        );
-      });
+      _updateFlags(message.id, starred: !message.starred);
     } catch (_) {
       if (mounted) showMessage(context, '无法更新星标，请重试。');
     } finally {
@@ -415,18 +429,35 @@ class _MailboxState extends State<_Mailbox> {
     }
   }
 
-  Future<void> _showMessage(MailPreview message) async {
+  void _updateFlags(MailMessageId id, {bool? seen, bool? starred}) {
+    if (!mounted) return;
+    final messages = _list?.messages;
+    if (messages == null) return;
+    final index = messages.indexWhere((message) => message.id == id);
+    if (index < 0) return;
+    final message = messages[index];
+    setState(() {
+      messages[index] = (
+        id: id,
+        sender: message.sender,
+        subject: message.subject,
+        date: message.date,
+        seen: seen ?? message.seen,
+        starred: starred ?? message.starred,
+      );
+    });
+  }
+
+  void _showMessage(MailPreview message) {
     FocusScope.of(context).unfocus();
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (context) => MailMessagePage(
-          repository: widget.repository,
-          preview: message,
-          folders: _folders,
-        ),
-      ),
-    );
-    if (mounted) await _load();
+    setState(() => _openMessage = message);
+  }
+
+  void _onReaderPageRemoved(Page<dynamic> page) {
+    final message = _openMessage;
+    if (message == null || page.key != ValueKey(message.id)) return;
+    setState(() => _openMessage = null);
+    unawaited(_load());
   }
 
   @override
@@ -437,11 +468,20 @@ class _MailboxState extends State<_Mailbox> {
         title: '校园邮箱',
         body: _restoring
             ? const Center(child: CircularProgressIndicator())
-            : _MailConnection(busy: _busy, error: _error, connect: _connect),
+            : CampusContentWidth(
+                maxWidth: 550,
+                child: _MailConnection(
+                  busy: _busy,
+                  error: _error,
+                  connect: _connect,
+                ),
+              ),
       );
     }
 
     final colors = Theme.of(context).colorScheme;
+    final split = CampusWindow.of(context).hasRail;
+    final openMessage = _openMessage;
     final list = _list;
     final folder = _folders.where((item) => item.id == _folder).firstOrNull;
     final folderName = folder?.name ?? '收件箱';
@@ -454,7 +494,7 @@ class _MailboxState extends State<_Mailbox> {
       borderRadius: BorderRadius.circular(14),
     );
 
-    return PopScope(
+    final mailbox = PopScope(
       canPop: !_selecting,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _clearSelection();
@@ -540,18 +580,29 @@ class _MailboxState extends State<_Mailbox> {
               ),
         floatingActionButton: _selecting
             ? null
-            : FloatingActionButton.extended(
-                onPressed: _busy
-                    ? null
-                    : () async {
-                        FocusScope.of(context).unfocus();
-                        await openMailComposer(context, widget.repository);
-                        if (mounted) await _load();
-                      },
-                backgroundColor: colors.primaryContainer,
-                foregroundColor: colors.onPrimaryContainer,
-                icon: const Icon(Icons.edit_outlined),
-                label: const Text('写邮件'),
+            : Padding(
+                padding: EdgeInsets.only(
+                  bottom: Theme.of(context).extension<GlassPalette>() != null
+                      ? MediaQuery.paddingOf(context).bottom
+                      : 0,
+                ),
+                child: FloatingActionButton.extended(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          FocusScope.of(context).unfocus();
+                          await openMailComposer(
+                            context,
+                            widget.repository,
+                            rootNavigator: split,
+                          );
+                          if (mounted) await _load();
+                        },
+                  backgroundColor: colors.primaryContainer,
+                  foregroundColor: colors.onPrimaryContainer,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('写邮件'),
+                ),
               ),
         body: SafeArea(
           top: false,
@@ -607,45 +658,51 @@ class _MailboxState extends State<_Mailbox> {
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
                   child: Row(
                     children: [
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 190),
-                        child: Tooltip(
-                          message: '切换邮箱文件夹',
-                          child: OutlinedButton(
-                            onPressed: _busy || _folders.isEmpty
-                                ? null
-                                : _selectFolder,
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
-                              padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
-                              shape: const StadiumBorder(),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(_folderIcon(folder), size: 17),
-                                const SizedBox(width: 7),
-                                Flexible(
-                                  child: Text(
-                                    folderName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 190),
+                          child: Tooltip(
+                            message: '切换邮箱文件夹',
+                            child: OutlinedButton(
+                              onPressed: _busy || _folders.isEmpty
+                                  ? null
+                                  : _selectFolder,
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 36),
+                                padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                visualDensity: VisualDensity.compact,
+                                shape: const StadiumBorder(),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(_folderIcon(folder), size: 17),
+                                  const SizedBox(width: 7),
+                                  Flexible(
+                                    child: Text(
+                                      folderName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 2),
-                                const Icon(Icons.expand_more_rounded, size: 17),
-                              ],
+                                  const SizedBox(width: 2),
+                                  const Icon(
+                                    Icons.expand_more_rounded,
+                                    size: 17,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
+                      if (!split) const Spacer(),
                       if (_messages.isNotEmpty)
                         Row(
                           mainAxisSize: MainAxisSize.min,
@@ -672,6 +729,7 @@ class _MailboxState extends State<_Mailbox> {
                 child: RefreshIndicator(
                   onRefresh: _load,
                   child: CustomScrollView(
+                    key: const PageStorageKey('mail-list'),
                     physics: const AlwaysScrollableScrollPhysics(),
                     slivers: [
                       if (_error case final String error)
@@ -714,10 +772,14 @@ class _MailboxState extends State<_Mailbox> {
                               message: message,
                               selecting: _selecting,
                               selected: _selected.contains(message.id),
+                              opened: split && openMessage?.id == message.id,
                               open: _busy || _selecting
                                   ? null
                                   : () => _showMessage(message),
-                              toggleStar: _busy || _selecting
+                              toggleStar:
+                                  _busy ||
+                                      _selecting ||
+                                      (split && openMessage?.id == message.id)
                                   ? null
                                   : () => _toggleStar(message),
                               onSelect: () => _toggleSelected(message),
@@ -762,6 +824,93 @@ class _MailboxState extends State<_Mailbox> {
         ),
       ),
     );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final listWidth = split
+            ? (constraints.maxWidth * .39).clamp(244.0, 440.0)
+            : 0.0;
+        final coveringList = !split && openMessage != null;
+        return Stack(
+          children: [
+            PositionedDirectional(
+              top: 0,
+              bottom: 0,
+              start: 0,
+              width: split ? listWidth : constraints.maxWidth,
+              child: ExcludeFocus(
+                excluding: coveringList,
+                child: ExcludeSemantics(
+                  excluding: coveringList,
+                  child: mailbox,
+                ),
+              ),
+            ),
+            PositionedDirectional(
+              top: 0,
+              bottom: 0,
+              start: listWidth,
+              end: 0,
+              child: IgnorePointer(
+                ignoring: !split && openMessage == null,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: split
+                        ? BorderDirectional(
+                            start: BorderSide(color: colors.outlineVariant),
+                          )
+                        : null,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.only(start: split ? 1 : 0),
+                    child: NavigatorPopHandler<Object?>(
+                      enabled: openMessage != null && !_selecting,
+                      onPopWithResult: (result) =>
+                          _readerNavigator.currentState?.pop(result),
+                      child: Navigator(
+                        key: _readerNavigator,
+                        onDidRemovePage: _onReaderPageRemoved,
+                        pages: [
+                          MaterialPage<void>(
+                            key: const ValueKey('mail-reader'),
+                            child: split
+                                ? Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(18),
+                                      child: StatePanel(
+                                        '选择一封邮件',
+                                        '邮件正文将在这里显示。',
+                                        icon: Icons.mail_outline,
+                                      ),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                          if (openMessage != null)
+                            MaterialPage<void>(
+                              key: ValueKey(openMessage.id),
+                              child: MailMessagePage(
+                                repository: widget.repository,
+                                preview: openMessage,
+                                folders: _folders,
+                                onRead: () =>
+                                    _updateFlags(openMessage.id, seen: true),
+                                onStarred: (value) => _updateFlags(
+                                  openMessage.id,
+                                  starred: value,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -781,6 +930,7 @@ class _MailRow extends StatelessWidget {
     required this.message,
     required this.selecting,
     required this.selected,
+    required this.opened,
     required this.open,
     required this.toggleStar,
     required this.onSelect,
@@ -789,6 +939,7 @@ class _MailRow extends StatelessWidget {
   final MailPreview message;
   final bool selecting;
   final bool selected;
+  final bool opened;
   final VoidCallback? open;
   final VoidCallback? toggleStar;
   final VoidCallback onSelect;
@@ -804,7 +955,7 @@ class _MailRow extends StatelessWidget {
         : calendarDate(date) == calendarDate(campusNow())
         ? clockLabel(date.hour * 60 + date.minute)
         : shortDate(date);
-    final background = selected
+    final background = selected || opened
         ? Color.alphaBlend(
             colors.primary.withValues(alpha: .12),
             colors.surface,
@@ -1019,7 +1170,12 @@ class _MailConnectionState extends State<_MailConnection> {
 
   @override
   Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+    padding: EdgeInsets.fromLTRB(
+      20,
+      16,
+      20,
+      24 + MediaQuery.paddingOf(context).bottom,
+    ),
     children: [
       Card(
         child: Padding(

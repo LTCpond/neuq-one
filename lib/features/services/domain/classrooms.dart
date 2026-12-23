@@ -99,23 +99,39 @@ class ClassroomWeek {
 
 ClassroomSchedule classroomScheduleAt(
   Map<int, ClassroomSlot> slots,
-  DateTime now,
-) => ClassroomSchedule(
-  {
-    for (final entry in slots.entries)
-      if (entry.value.isFreshAt(now)) entry.key: entry.value.rooms!,
-  },
-  periodCount: 12,
-  periodsPerGroup: 2,
-);
+  DateTime now, {
+  bool includeHistorical = false,
+}) {
+  final periods = <int, Set<String>>{};
+  final historicalPeriods = <int>{};
+  for (final entry in slots.entries) {
+    switch (entry.value.statusAt(now)) {
+      case ClassroomSlotStatus.success:
+        periods[entry.key] = entry.value.rooms!;
+      case ClassroomSlotStatus.stale when includeHistorical:
+        periods[entry.key] = entry.value.rooms!;
+        historicalPeriods.add(entry.key);
+      case ClassroomSlotStatus.stale || ClassroomSlotStatus.unavailable:
+        break;
+    }
+  }
+  return ClassroomSchedule(
+    periods,
+    periodCount: 12,
+    periodsPerGroup: 2,
+    historicalPeriods: historicalPeriods,
+  );
+}
 
 class ClassroomSchedule {
   ClassroomSchedule(
     Map<int, Set<String>> periods, {
     required this.periodCount,
     this.periodsPerGroup = 1,
+    Set<int> historicalPeriods = const {},
   }) : assert(periodCount > 0),
        assert(periodsPerGroup > 0),
+       historicalPeriods = Set.unmodifiable(historicalPeriods),
        freeByPeriod = Map.unmodifiable(
          periods.map(
            (period, rooms) => MapEntry(period, Set<String>.unmodifiable(rooms)),
@@ -123,6 +139,7 @@ class ClassroomSchedule {
        );
 
   final Map<int, Set<String>> freeByPeriod;
+  final Set<int> historicalPeriods;
   final int periodCount;
   final int periodsPerGroup;
 
@@ -139,6 +156,16 @@ class ClassroomSchedule {
             .map((period) => freeByPeriod[period]!)
             .reduce((a, b) => a.intersection(b))
       : const {};
+
+  bool usesHistoricalData(int period, ClassroomAvailability availability) =>
+      historicalPeriods.contains(period) ||
+      switch (availability) {
+        ClassroomAvailability.allDay => historicalPeriods.isNotEmpty,
+        ClassroomAvailability.nextBooked => historicalPeriods.contains(
+          period + periodsPerGroup,
+        ),
+        ClassroomAvailability.partial => false,
+      };
 
   List<FreeClassroom>? forPeriod(int period) {
     final current = freeByPeriod[period];

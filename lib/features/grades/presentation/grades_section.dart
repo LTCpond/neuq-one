@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -6,9 +8,12 @@ import '../../../app/school_reconnect_button.dart';
 import '../../../core/auth/school_auth.dart';
 import '../../../core/database/school_data.dart';
 import '../../../core/storage/settings.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../../../core/widgets/editor.dart';
+import '../../../core/widgets/responsive.dart';
 import '../../../core/widgets/screen.dart';
 import '../../../core/widgets/school_sync_status.dart';
 import '../../timetable/data/local_timetable.dart';
@@ -52,85 +57,108 @@ class GradesSection extends ConsumerWidget {
     final scale = GpaScale.forAdmission(
       admissionYear ?? ref.watch(settingsProvider).value?.admissionYear ?? 2025,
     );
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        6,
-        16,
-        term != null && !fromSchool ? 92 : 18,
+    final window = CampusWindow.of(context);
+    final rows = [...?gradeBook?.grades, ...?grades.value]
+        .where(
+          (grade) =>
+              !grade.demo && (term == null || grade.semesterId == term.id),
+        )
+        .toList();
+    final gradesBySemester = <String, List<Grade>>{};
+    for (final grade in rows) {
+      (gradesBySemester[grade.semesterId] ??= []).add(grade);
+    }
+    final visibleSemesters = term == null ? semesters : [term];
+    final split =
+        window.hasPanes &&
+        semesters.isNotEmpty &&
+        terms.hasValue &&
+        grades.hasValue;
+    final syncStatus = SchoolSyncStatus(
+      available: sourceReady,
+      refresh: refresh,
+      syncedAt: cache.value?.syncedAt,
+      label: '教务成绩刷新',
+      restoring: restoring,
+      cacheError: cache.hasError,
+      compactSuccessLabel: '教务成绩 · 已同步',
+      reconnect: const SchoolReconnectButton(),
+    );
+    final overview = [
+      const CampusSectionHeading('学业概览'),
+      const SizedBox(height: 7),
+      _SummaryCard(
+        summary: GradeSummary(rows, scale),
+        scale: scale,
+        fromSchool: fromSchool,
+        allSemesters: selection.allSemesters,
+        semesterGpa: gradeBook?.semesterGpa[term?.id],
+        cumulativeGpa: gradeBook?.cumulativeGpa,
+        stacked: window.hasPanes,
+        semesterGpaTrend: [
+          if (selection.allSemesters)
+            for (final semester in semesters.reversed)
+              (
+                semester: semester,
+                gpa:
+                    gradeBook?.semesterGpa[semester.id] ??
+                    GradeSummary(
+                      gradesBySemester[semester.id] ?? const [],
+                      scale,
+                    ).gpa,
+              ),
+        ],
       ),
-      children: [
-        SchoolSyncStatus(
-          available: sourceReady,
-          refresh: refresh,
-          syncedAt: cache.value?.syncedAt,
-          label: '教务成绩刷新',
-          restoring: restoring,
-          cacheError: cache.hasError,
-          compactSuccessLabel: '教务成绩 · 已同步',
-          reconnect: const SchoolReconnectButton(),
+    ];
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return CampusPanes(
+      leading: true,
+      gap: 0,
+      sideWidth: (width) => (width * .32).clamp(244.0, 440.0),
+      side: split
+          ? ListView(
+              key: const PageStorageKey('grades-overview-scroll'),
+              primary: false,
+              padding: EdgeInsets.fromLTRB(16, 6, 0, 18 + bottomInset),
+              children: [syncStatus, const SizedBox(height: 10), ...overview],
+            )
+          : null,
+      main: ListView(
+        key: const PageStorageKey('grades-scroll'),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          6,
+          16,
+          (term != null && !fromSchool ? 96 : 26) + bottomInset,
         ),
-        const SizedBox(height: 10),
-        DataPanel(
-          value: terms,
-          retry: () => ref.invalidate(timetableStreamProvider),
-          builder: (_) => semesters.isEmpty
-              ? StatePanel(
-                  '先创建一个学期',
-                  '课表和成绩共享学期设置。',
-                  icon: Icons.school_outlined,
-                  action: FilledButton(
-                    onPressed: () => editSemester(
-                      context,
-                      ref.read(timetableRepositoryProvider),
+        children: [
+          if (!split) ...[syncStatus, const SizedBox(height: 10)],
+          DataPanel(
+            value: terms,
+            retry: () => ref.invalidate(timetableStreamProvider),
+            builder: (_) => semesters.isEmpty
+                ? StatePanel(
+                    '先创建一个学期',
+                    '课表和成绩共享学期设置。',
+                    icon: Icons.school_outlined,
+                    action: FilledButton(
+                      onPressed: () => editSemester(
+                        context,
+                        ref.read(timetableRepositoryProvider),
+                      ),
+                      child: const Text('新增学期'),
                     ),
-                    child: const Text('新增学期'),
-                  ),
-                )
-              : DataPanel(
-                  value: grades,
-                  retry: () => ref.invalidate(gradesProvider),
-                  builder: (localGrades) {
-                    final rows = [...?gradeBook?.grades, ...localGrades]
-                        .where(
-                          (grade) =>
-                              !grade.demo &&
-                              (term == null || grade.semesterId == term.id),
-                        )
-                        .toList();
-                    final gradesBySemester = <String, List<Grade>>{};
-                    for (final grade in rows) {
-                      (gradesBySemester[grade.semesterId] ??= []).add(grade);
-                    }
-                    final visibleSemesters = term == null ? semesters : [term];
-                    return Column(
+                  )
+                : DataPanel(
+                    value: grades,
+                    retry: () => ref.invalidate(gradesProvider),
+                    builder: (_) => Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const CampusSectionHeading('学业概览'),
-                        const SizedBox(height: 7),
-                        _SummaryCard(
-                          summary: GradeSummary(rows, scale),
-                          scale: scale,
-                          fromSchool: fromSchool,
-                          allSemesters: selection.allSemesters,
-                          semesterGpa: gradeBook?.semesterGpa[term?.id],
-                          cumulativeGpa: gradeBook?.cumulativeGpa,
-                          semesterGpaTrend: [
-                            if (selection.allSemesters)
-                              for (final semester in semesters.reversed)
-                                (
-                                  semester: semester,
-                                  gpa:
-                                      gradeBook?.semesterGpa[semester.id] ??
-                                      GradeSummary(
-                                        gradesBySemester[semester.id] ??
-                                            const [],
-                                        scale,
-                                      ).gpa,
-                                ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
+                        if (!split) ...[
+                          ...overview,
+                          const SizedBox(height: 18),
+                        ],
                         const CampusSectionHeading('课程成绩'),
                         const SizedBox(height: 8),
                         if (rows.isEmpty)
@@ -154,12 +182,12 @@ class GradesSection extends ConsumerWidget {
                                 ),
                                 child: CampusSectionHeading(semester.name),
                               ),
-                            for (final grade in grades)
+                            if (window.hasRail)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
-                                child: _GradeTile(
-                                  grade: grade,
-                                  onTap: () => _detail(
+                                child: _GradesTable(
+                                  grades: grades,
+                                  onGrade: (grade) => _detail(
                                     context,
                                     grade,
                                     semester,
@@ -167,14 +195,29 @@ class GradesSection extends ConsumerWidget {
                                     repository,
                                   ),
                                 ),
-                              ),
+                              )
+                            else
+                              for (final grade in grades)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: _GradeTile(
+                                    grade: grade,
+                                    onTap: () => _detail(
+                                      context,
+                                      grade,
+                                      semester,
+                                      scale,
+                                      repository,
+                                    ),
+                                  ),
+                                ),
                           ],
                       ],
-                    );
-                  },
-                ),
-        ),
-      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -229,6 +272,7 @@ class _SummaryCard extends StatelessWidget {
     required this.semesterGpaTrend,
     this.semesterGpa,
     this.cumulativeGpa,
+    this.stacked = false,
   });
 
   final GradeSummary summary;
@@ -238,6 +282,7 @@ class _SummaryCard extends StatelessWidget {
   final List<SemesterGpaPoint> semesterGpaTrend;
   final double? semesterGpa;
   final double? cumulativeGpa;
+  final bool stacked;
 
   @override
   Widget build(BuildContext context) {
@@ -248,53 +293,60 @@ class _SummaryCard extends StatelessWidget {
     final gpaLabel = allSemesters
         ? (reportedGpa == null ? '累计 GPA' : '教务累计 GPA')
         : '学期 GPA';
-    final gpa = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _GpaTile(
-          label: gpaLabel,
-          value: (reportedGpa ?? summary.gpa)?.toStringAsFixed(4) ?? '—',
-          background: dark ? const Color(0xFF2C4065) : colors.primaryContainer,
-          foreground: colors.onPrimaryContainer,
-          height: fromSchool || allSemesters ? 86 : 182,
-          fontSize: allSemesters ? 28 : 30,
-        ),
-        if (allSemesters) ...[
-          const SizedBox(height: 10),
-          credits,
-        ] else if (fromSchool) ...[
-          const SizedBox(height: 10),
-          _GpaTile(
-            label: '累计 GPA',
-            value: cumulativeGpa?.toStringAsFixed(4) ?? '未提供',
-            background: const Color(0xFF202D46),
-            foreground: Colors.white,
-            height: 86,
-          ),
-        ],
-      ],
-    );
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         LayoutBuilder(
-          builder: (context, constraints) => constraints.maxWidth < 260
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _AverageTile(summary.average),
-                    const SizedBox(height: 10),
-                    gpa,
-                  ],
-                )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 52, child: _AverageTile(summary.average)),
-                    const SizedBox(width: 10),
-                    Expanded(flex: 48, child: gpa),
-                  ],
+          builder: (context, constraints) {
+            final stackTiles =
+                stacked || constraints.maxWidth < 260 * textScale;
+            final average = _AverageTile(summary.average);
+            final gpa = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _GpaTile(
+                  label: gpaLabel,
+                  value:
+                      (reportedGpa ?? summary.gpa)?.toStringAsFixed(4) ?? '—',
+                  background: dark
+                      ? const Color(0xFF2C4065)
+                      : colors.primaryContainer,
+                  foreground: colors.onPrimaryContainer,
+                  glassAccent: colors.primary,
+                  height: fromSchool || allSemesters || stackTiles ? 86 : 182,
+                  fontSize: allSemesters ? 28 : 30,
                 ),
+                if (allSemesters) ...[
+                  const SizedBox(height: 10),
+                  credits,
+                ] else if (fromSchool) ...[
+                  const SizedBox(height: 10),
+                  _GpaTile(
+                    label: '累计 GPA',
+                    value: cumulativeGpa?.toStringAsFixed(4) ?? '未提供',
+                    background: const Color(0xFF202D46),
+                    foreground: Colors.white,
+                    glassAccent: colors.tertiary,
+                    height: 86,
+                  ),
+                ],
+              ],
+            );
+            return stackTiles
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [average, const SizedBox(height: 10), gpa],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 52, child: average),
+                      const SizedBox(width: 10),
+                      Expanded(flex: 48, child: gpa),
+                    ],
+                  );
+          },
         ),
         const SizedBox(height: 10),
         if (allSemesters)
@@ -322,106 +374,119 @@ class _CreditsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final dark = theme.brightness == Brightness.dark;
     final passRate = summary.credits == 0
         ? null
         : (summary.passedCredits / summary.credits).clamp(0.0, 1.0);
-    final value = Text(
-      '${_number(summary.passedCredits)} / ${_number(summary.credits)}',
-      style: TextStyle(
-        fontSize: compact ? 23 : 27,
-        height: compact ? 1.15 : null,
-      ),
-    );
-    const label = Text('通过 / 登记学分');
+    final emerald = dark ? const Color(0xFF6EE7B7) : const Color(0xFF158059);
+    final duration = CampusMotion.duration(context, CampusMotion.dataDuration);
+
     final progress = passRate == null
         ? null
-        : LinearProgressIndicator(
-            value: passRate,
-            minHeight: compact ? 5 : 7,
-            borderRadius: BorderRadius.circular(5),
-            backgroundColor: dark
-                ? const Color(0xFF38634C)
-                : const Color(0xFFB7D9C7),
-            color: const Color(0xFF43886A),
+        : Row(
+            children: [
+              Expanded(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: passRate),
+                  duration: duration,
+                  curve: CampusMotion.easeOutCurve,
+                  builder: (context, animatedRate, _) =>
+                      LinearProgressIndicator(
+                        value: animatedRate,
+                        minHeight: compact ? 5 : 7,
+                        borderRadius: BorderRadius.circular(5),
+                        backgroundColor: glass != null
+                            ? emerald.withValues(alpha: dark ? .20 : .15)
+                            : (dark
+                                  ? const Color(0xFF38634C)
+                                  : const Color(0xFFB7D9C7)),
+                        color: glass != null
+                            ? emerald
+                            : const Color(0xFF43886A),
+                      ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${(passRate * 100).round()}%${compact ? '' : ' 通过'}',
+                style: TextStyle(
+                  fontSize: compact ? 11 : null,
+                  color: glass != null ? emerald : null,
+                ),
+              ),
+            ],
           );
-    return Card(
-      color: dark ? const Color(0xFF234B3A) : const Color(0xFFD9EFE3),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: compact ? 86 : 0),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 11, 14, 12),
-          child: DefaultTextStyle.merge(
-            style: TextStyle(
-              color: dark ? const Color(0xFFBFEBD2) : const Color(0xFF225E43),
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
-            child: compact
-                ? Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      label,
-                      const SizedBox(height: 4),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Expanded(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: value,
-                            ),
-                          ),
-                          if (passRate != null) ...[
-                            const SizedBox(width: 6),
-                            Text(
-                              '${(passRate * 100).round()}%',
-                              style: const TextStyle(fontSize: 10),
-                            ),
-                          ],
-                        ],
-                      ),
-                      if (progress != null) ...[
-                        const SizedBox(height: 7),
-                        progress,
-                      ],
-                    ],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        flex: 46,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [label, const SizedBox(height: 5), value],
+
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: compact ? 86 : 0),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 11, 14, 12),
+        child: DefaultTextStyle.merge(
+          style: TextStyle(
+            color: glass != null
+                ? colors.onSurfaceVariant
+                : (dark ? const Color(0xFFBFEBD2) : const Color(0xFF225E43)),
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (glass != null) ...[
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: emerald,
+                          shape: BoxShape.circle,
                         ),
                       ),
-                      if (passRate != null) ...[
-                        const SizedBox(width: 12),
-                        Expanded(
-                          flex: 54,
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 11),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text('${(passRate * 100).round()}% 通过'),
-                                const SizedBox(height: 16),
-                                progress!,
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                      const SizedBox(width: 6),
                     ],
+                    const Text('通过 / 登记学分', maxLines: 1),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${_number(summary.passedCredits)} / ${_number(summary.credits)}',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: compact ? 23 : 27,
+                    height: compact ? 1.15 : null,
+                    fontWeight: FontWeight.w800,
+                    color: glass != null ? colors.onSurface : null,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
+                ),
+              ),
+              if (progress != null) ...[const SizedBox(height: 7), progress],
+            ],
           ),
         ),
       ),
+    );
+
+    if (glass != null) {
+      return LiquidGlassSurface(radius: 18, level: 1, child: content);
+    }
+
+    return Card(
+      color: dark ? const Color(0xFF234B3A) : const Color(0xFFD9EFE3),
+      child: content,
     );
   }
 }
@@ -432,77 +497,224 @@ class _AverageTile extends StatelessWidget {
   final double? average;
 
   @override
-  Widget build(BuildContext context) => Card(
-    color: campusBlue,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-    child: Padding(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final dark = theme.brightness == Brightness.dark;
+    final duration = CampusMotion.duration(context, CampusMotion.dataDuration);
+    final targetScore = average ?? 0;
+
+    final body = Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 11),
       child: Column(
         children: [
-          const Align(
+          Align(
             alignment: Alignment.centerLeft,
-            child: Text(
-              '平均分',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+            child: glass == null
+                ? const Text(
+                    '平均分',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          '平均分',
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
           ),
           const SizedBox(height: 13),
-          SizedBox.square(
-            dimension: 104,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Positioned.fill(
-                  child: CircularProgressIndicator(
-                    value: (average ?? 0) / 100,
-                    strokeWidth: 8,
-                    strokeAlign: CircularProgressIndicator.strokeAlignInside,
-                    strokeCap: StrokeCap.round,
-                    color: Colors.white,
-                    backgroundColor: Colors.white30,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Column(
-                      children: [
-                        Text(
-                          average?.toStringAsFixed(1) ?? '—',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 32,
-                            fontWeight: FontWeight.w800,
-                            height: 1.15,
-                          ),
-                        ),
-                        const Text(
-                          '/ 100',
-                          style: TextStyle(
-                            color: Color(0xFFDCE7FF),
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: targetScore),
+            duration: duration,
+            curve: CampusMotion.easeOutCurve,
+            builder: (context, animatedScore, _) {
+              final progress = (animatedScore / 100).clamp(0.0, 1.0);
+              return SizedBox.square(
+                dimension: 104,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Positioned.fill(
+                      child: glass != null
+                          ? CustomPaint(
+                              painter: _GlassScoreRingPainter(
+                                progress: progress,
+                                primary: colors.primary,
+                                secondary: colors.secondary,
+                                track: colors.primary.withValues(
+                                  alpha: dark ? .20 : .13,
+                                ),
+                              ),
+                            )
+                          : CircularProgressIndicator(
+                              value: progress,
+                              strokeWidth: 8,
+                              strokeAlign:
+                                  CircularProgressIndicator.strokeAlignInside,
+                              strokeCap: StrokeCap.round,
+                              color: Colors.white,
+                              backgroundColor: Colors.white30,
+                            ),
                     ),
-                  ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Column(
+                          children: [
+                            Text(
+                              average == null
+                                  ? '—'
+                                  : animatedScore.toStringAsFixed(1),
+                              style: TextStyle(
+                                color: glass != null
+                                    ? colors.onSurface
+                                    : Colors.white,
+                                fontSize: 32,
+                                fontWeight: FontWeight.w800,
+                                height: 1.15,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              '/ 100',
+                              style: TextStyle(
+                                color: glass != null
+                                    ? colors.onSurfaceVariant
+                                    : const Color(0xFFDCE7FF),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
           const SizedBox(height: 9),
-          const Text(
+          Text(
             'AVERAGE SCORE',
-            style: TextStyle(color: Color(0xFFDCE7FF), fontSize: 9),
+            style: TextStyle(
+              color: glass != null
+                  ? colors.onSurfaceVariant.withValues(alpha: .78)
+                  : const Color(0xFFDCE7FF),
+              fontSize: 9,
+              letterSpacing: .6,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
       ),
-    ),
-  );
+    );
+
+    if (glass != null) {
+      return LiquidGlassSurface(radius: 20, level: 1, child: body);
+    }
+
+    final brand = CampusPalette.of(context).brand;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(brand, const Color(0xFF4273F5), .22)!,
+            brand,
+            Color.lerp(brand, const Color(0xFF1538A6), .22)!,
+          ],
+        ),
+      ),
+      child: body,
+    );
+  }
+}
+
+class _GlassScoreRingPainter extends CustomPainter {
+  const _GlassScoreRingPainter({
+    required this.progress,
+    required this.primary,
+    required this.secondary,
+    required this.track,
+  });
+
+  final double progress;
+  final Color primary;
+  final Color secondary;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const strokeWidth = 8.0;
+    final center = size.center(Offset.zero);
+    final radius = (size.shortestSide - strokeWidth) / 2;
+    if (radius <= 0) return;
+
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..color = track,
+    );
+    if (progress <= 0) return;
+
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final shader = SweepGradient(
+      startAngle: -math.pi / 2,
+      endAngle: math.pi * 1.5,
+      colors: [primary, secondary, primary],
+      stops: const [0.0, 0.55, 1.0],
+      transform: const GradientRotation(-math.pi / 2),
+    ).createShader(rect);
+
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..shader = shader;
+
+    if (progress >= 1) {
+      canvas.drawCircle(center, radius, arc);
+      return;
+    }
+    canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * progress, false, arc);
+  }
+
+  @override
+  bool shouldRepaint(_GlassScoreRingPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.primary != primary ||
+      oldDelegate.secondary != secondary ||
+      oldDelegate.track != track;
 }
 
 class _GpaTile extends StatelessWidget {
@@ -511,6 +723,7 @@ class _GpaTile extends StatelessWidget {
     required this.value,
     required this.background,
     required this.foreground,
+    required this.glassAccent,
     required this.height,
     this.fontSize = 30,
   });
@@ -519,13 +732,18 @@ class _GpaTile extends StatelessWidget {
   final String value;
   final Color background;
   final Color foreground;
+  final Color glassAccent;
   final double height;
   final double fontSize;
 
   @override
-  Widget build(BuildContext context) => Card(
-    color: background,
-    child: ConstrainedBox(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final duration = CampusMotion.duration(context, CampusMotion.fastDuration);
+
+    final content = ConstrainedBox(
       constraints: BoxConstraints(minHeight: height),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(13, 11, 13, 14),
@@ -533,32 +751,124 @@ class _GpaTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: foreground,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (glass != null) ...[
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: glassAccent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: glass != null
+                          ? colors.onSurfaceVariant
+                          : foreground,
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 5),
             FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
-                value,
-                style: TextStyle(
-                  fontSize: fontSize,
-                  height: 1.13,
-                  fontWeight: FontWeight.w800,
-                  color: foreground,
+              child: AnimatedSwitcher(
+                duration: duration,
+                child: Text(
+                  value,
+                  key: ValueKey(value),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    height: 1.13,
+                    fontWeight: FontWeight.w800,
+                    color: glass != null ? colors.onSurface : foreground,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ),
           ],
         ),
       ),
-    ),
-  );
+    );
+
+    if (glass != null) {
+      return LiquidGlassSurface(radius: 18, level: 1, child: content);
+    }
+
+    return Card(color: background, child: content);
+  }
+}
+
+class _GradesTable extends StatelessWidget {
+  const _GradesTable({required this.grades, required this.onGrade});
+
+  final List<Grade> grades;
+  final ValueChanged<Grade> onGrade;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final text = theme.textTheme;
+    const weights = [33, 15, 10, 12];
+    Widget row(List<String> values, TextStyle? style) => Row(
+      children: [
+        for (final (index, value) in values.indexed)
+          Expanded(
+            flex: weights[index],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+              child: Text(value, style: style),
+            ),
+          ),
+      ],
+    );
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          ColoredBox(
+            color: glass != null
+                ? glass.tintedFill(colors.primary, level: 2, strength: .07)
+                : colors.surfaceContainerHighest,
+            child: Semantics(
+              header: true,
+              child: row(const ['课程名称', '课程性质', '学分', '成绩'], text.labelLarge),
+            ),
+          ),
+          for (final grade in grades) ...[
+            Divider(height: 1, color: colors.outlineVariant),
+            InkWell(
+              onTap: () => onGrade(grade),
+              child: row([
+                grade.name,
+                grade.kind.label,
+                _number(grade.credit),
+                grade.scoreLabel,
+              ], text.bodyMedium),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _GradeTile extends StatelessWidget {
@@ -570,70 +880,59 @@ class _GradeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 66),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 9),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        grade.name,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${_number(grade.credit)} 学分',
-                        style: TextStyle(
-                          color: colors.onSurfaceVariant,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                SizedBox(
-                  width: 72,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          grade.scoreLabel,
-                          style: TextStyle(
-                            fontSize: grade.format == ScoreFormat.numeric
-                                ? 24
-                                : 15,
-                            fontWeight: FontWeight.w800,
+    return CampusTapScale(
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 66),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 9),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          grade.name,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ),
-                      if (grade.format == ScoreFormat.numeric) ...[
-                        const SizedBox(height: 7),
-                        LinearProgressIndicator(
-                          value: grade.score / 100,
-                          minHeight: 4,
-                          borderRadius: BorderRadius.circular(2),
-                          color: colors.primary,
-                          backgroundColor: colors.outlineVariant,
+                        const SizedBox(height: 3),
+                        Text(
+                          '${_number(grade.credit)} 学分',
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 11,
+                          ),
                         ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 72,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        grade.scoreLabel,
+                        style: TextStyle(
+                          fontSize: grade.format == ScoreFormat.numeric
+                              ? 24
+                              : 15,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -655,7 +954,8 @@ Future<void> _detail(
   final fromSchool = isSchoolRecord(grade.id);
   final action = await showDialog<String>(
     context: context,
-    builder: (context) => AlertDialog(
+    barrierColor: glassModalBarrierColor(context),
+    builder: (context) => LiquidGlassDialog(
       title: Text(grade.name),
       content: Text(
         '${term.name}\n${_number(grade.credit)} 学分\n成绩 ${grade.scoreLabel}'

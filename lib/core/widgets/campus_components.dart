@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_motion.dart';
+import '../theme/liquid_glass.dart';
+
 const campusToolbarControlSize = 44.0;
 
 class CampusPageTitle extends StatelessWidget {
@@ -73,28 +76,47 @@ class CampusRefreshButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final bg = glass != null
+        ? glass.tintedFill(colors.primary, level: 2, strength: .12)
+        : colors.primaryContainer;
     return IconButton(
       tooltip: isLoading ? '正在刷新' : tooltip,
       onPressed: isLoading ? null : onPressed,
-      icon: isLoading
-          ? SizedBox.square(
-              dimension: 19,
-              child: CircularProgressIndicator(
-                color: colors.primary,
-                strokeWidth: 2,
+      icon: AnimatedSwitcher(
+        duration: CampusMotion.duration(context, CampusMotion.fastDuration),
+        child: isLoading
+            ? SizedBox.square(
+                key: const ValueKey('loading'),
+                dimension: 19,
+                child: CircularProgressIndicator(
+                  color: colors.primary,
+                  strokeWidth: 2,
+                ),
+              )
+            : const Icon(
+                Icons.refresh_rounded,
+                key: ValueKey('idle'),
+                size: 24,
               ),
-            )
-          : const Icon(Icons.refresh_rounded, size: 24),
+      ),
       style: IconButton.styleFrom(
         foregroundColor: colors.primary,
-        backgroundColor: colors.primaryContainer,
-        disabledBackgroundColor: colors.primaryContainer,
+        backgroundColor: bg,
+        disabledBackgroundColor: bg,
+        side: glass != null
+            ? BorderSide(
+                color: Colors.white.withValues(alpha: glass.isDark ? .14 : .42),
+                width: .75,
+              )
+            : null,
         visualDensity: VisualDensity.standard,
         padding: EdgeInsets.zero,
         fixedSize: const Size.square(campusToolbarControlSize),
         minimumSize: const Size.square(campusToolbarControlSize),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
       ),
     );
   }

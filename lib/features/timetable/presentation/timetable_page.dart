@@ -6,15 +6,19 @@ import '../../../core/auth/school_auth.dart';
 import '../../../core/database/school_data.dart';
 import '../../../core/storage/local_files.dart';
 import '../../../core/storage/settings.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
+import '../../../core/widgets/responsive.dart';
 import '../../../core/widgets/screen.dart';
 import '../../../core/widgets/school_sync_status.dart';
 import '../../exams/data/local_exams.dart';
 import '../data/local_timetable.dart';
 import '../data/schedule_providers.dart';
+import '../data/timetable_appearance_preferences.dart';
 import '../domain/icalendar.dart';
 import '../domain/schedule.dart';
 import '../domain/timetable.dart';
+import '../domain/timetable_appearance.dart';
 import 'course_management_page.dart';
 import 'semester_menu.dart';
 import 'timetable_date.dart';
@@ -39,6 +43,28 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
   int? _week;
   int _termGeneration = 0;
   String? _openedWidgetRequest;
+  DateTime? _selectedDate;
+  String? _selectedDateSemester;
+  final _agendaKey = GlobalKey();
+
+  void _selectDate(DateTime date, {String? semesterId}) {
+    setState(() {
+      _selectedDate = date;
+      _selectedDateSemester = semesterId;
+    });
+    if (CampusWindow.of(context) != CampusWindow.medium) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final agenda = _agendaKey.currentContext;
+      if (mounted && agenda != null) {
+        Scrollable.ensureVisible(
+          agenda,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 230),
+        );
+      }
+    });
+  }
 
   void _openWidgetCourse(Timetable? data, TimetableRepository repository) {
     final target = widget.widgetCourse;
@@ -99,12 +125,19 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     _openWidgetCourse(data.asData?.value, repository);
     final terms = data.value?.semesters ?? [];
     final today = ref.watch(timetableDateProvider);
+    final window = CampusWindow.of(context);
+    final appearance =
+        ref.watch(timetableAppearanceProvider).value ??
+        TimetableAppearance.defaults;
     final showExams = ref.watch(
       settingsProvider.select(
         (state) => state.value?.showExamsInTimetable ?? true,
       ),
     );
-    final schedule = showExams ? ref.watch(scheduleEventsProvider) : null;
+    final events = showExams || window.hasRail
+        ? ref.watch(scheduleEventsProvider)
+        : null;
+    final schedule = showExams ? events : null;
     final conflicts = showExams ? ref.watch(scheduleConflictsProvider) : null;
     final now = showExams ? ref.watch(scheduleClockProvider) : null;
     final semester =
@@ -153,11 +186,25 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       _openedWidgetRequest = target.request;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.widgetDate == target) {
-          showDateSchedule(context, ref, target.date, showExams: showExams);
+          _openDate(calendarDate(target.date), showExams: showExams);
         }
       });
     }
 
+    final agenda = events == null || !window.hasRail
+        ? null
+        : TimetableAgenda(
+            headingKey: _agendaKey,
+            date: _selectedDate ?? today,
+            today: today,
+            events: events,
+            semesterId: _selectedDateSemester,
+            showExams: showExams,
+            now: now,
+            conflicts: conflicts,
+            onEvent: (event, date) =>
+                openScheduleEvent(context, ref, event, date),
+          );
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
@@ -179,6 +226,8 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                 _semesterId = id;
                 _week = null;
                 _termGeneration = 0;
+                _selectedDate = null;
+                _selectedDateSemester = null;
               }),
             ),
             const SizedBox(width: 8),
@@ -193,6 +242,8 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                       _semesterId = null;
                       _week = null;
                       _termGeneration = 0;
+                      _selectedDate = null;
+                      _selectedDateSemester = null;
                     });
                   case 'edit':
                     if (semester != null) {
@@ -273,115 +324,171 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                 ),
                 const PopupMenuItem(value: 'date', child: Text('按日期查看日程')),
               ],
-              child: Ink(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  Icons.more_vert,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
+              child: Builder(
+                builder: (context) {
+                  final theme = Theme.of(context);
+                  final glass = theme.extension<GlassPalette>();
+                  return Ink(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: glass != null
+                          ? glass.fill(2)
+                          : theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: glass != null
+                            ? Colors.white.withValues(
+                                alpha: glass.isDark ? .14 : .42,
+                              )
+                            : theme.colorScheme.outlineVariant.withValues(
+                                alpha: .7,
+                              ),
+                        width: .75,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.more_vert,
+                      color: theme.colorScheme.primary,
+                    ),
+                  );
+                },
               ),
             ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
-        children: [
-          if (sourceReady &&
-              (refresh.isLoading || (termRefresh?.isLoading ?? false)))
-            const LinearProgressIndicator(minHeight: 2),
-          if (restoring || refresh.hasError || cache.hasError)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
-              child: SchoolSyncStatus(
-                available: sourceReady,
-                refresh: refresh,
-                syncedAt: cache.value?.syncedAt,
-                label: '教务课表同步',
-                restoring: restoring,
-                cacheError: cache.hasError,
-                reconnect: const SchoolReconnectButton(),
+      body: CampusPanes(
+        sideWidth: (width) => (width * .25).clamp(205.0, 360.0),
+        gap: 4,
+        side: window.hasPanes
+            ? ListView(
+                key: PageStorageKey((
+                  'timetable-agenda',
+                  _selectedDate ?? today,
+                )),
+                primary: false,
+                padding: EdgeInsets.fromLTRB(
+                  0,
+                  0,
+                  12,
+                  12 + MediaQuery.paddingOf(context).bottom,
+                ),
+                children: [?agenda],
+              )
+            : null,
+        main: ListView(
+          key: const PageStorageKey('timetable-scroll'),
+          padding: EdgeInsets.fromLTRB(
+            6,
+            0,
+            6,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
+          children: [
+            if (sourceReady &&
+                (refresh.isLoading || (termRefresh?.isLoading ?? false)))
+              const LinearProgressIndicator(minHeight: 2),
+            if (restoring || refresh.hasError || cache.hasError)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
+                child: SchoolSyncStatus(
+                  available: sourceReady,
+                  refresh: refresh,
+                  syncedAt: cache.value?.syncedAt,
+                  label: '教务课表同步',
+                  restoring: restoring,
+                  cacheError: cache.hasError,
+                  reconnect: const SchoolReconnectButton(),
+                ),
               ),
+            if (schoolTerm != null &&
+                termReady &&
+                termRefresh != null &&
+                (termRefresh.isLoading || termRefresh.hasError))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
+                child: SchoolSyncStatus(
+                  available: sourceReady,
+                  refresh: termRefresh,
+                  syncedAt: cache.value?.syncedAt,
+                  label: '读取此学期课表',
+                  restoring: restoring,
+                  reconnect: const SchoolReconnectButton(),
+                ),
+              ),
+            if (schoolTerm != null && !termReady)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                child: _termNotice(
+                  schoolTerm,
+                  termRefresh,
+                  sourceReady: sourceReady,
+                ),
+              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (semester != null && data.value != null)
+                  WeekTimetable(
+                    key: ValueKey((
+                      semester.id,
+                      semester.start,
+                      semester.weeks,
+                    )),
+                    semester: semester,
+                    week: week,
+                    today: today,
+                    selectedDate: window.hasRail
+                        ? _selectedDate ?? today
+                        : null,
+                    timetable: data.value!,
+                    appearance: appearance,
+                    schedule: schedule,
+                    conflicts: conflicts,
+                    now: now,
+                    onWeekChanged: (value) => setState(() => _week = value),
+                    onCourse: (course) => showCourseDetails(
+                      context,
+                      repository,
+                      semester,
+                      course,
+                      localRepository: localCourseStoreOf(repository),
+                    ),
+                    onExam: (events, date) =>
+                        showScheduleExam(context, ref, events, date: date),
+                    onDate: (date) => _openDate(
+                      date,
+                      semesterId: semester.id,
+                      showExams: showExams,
+                    ),
+                  )
+                else
+                  DataPanel(
+                    value: data,
+                    retry: () {
+                      ref.invalidate(timetableStreamProvider);
+                      ref.invalidate(schoolTimetableCacheStreamProvider);
+                    },
+                    builder: (_) => StatePanel(
+                      refresh.isLoading && sourceReady ? '正在读取课表' : '还没有课表',
+                      '打开课表页时会自动读取教务课表。',
+                      icon: Icons.calendar_month_outlined,
+                    ),
+                  ),
+                if (window == CampusWindow.medium) ?agenda,
+              ],
             ),
-          if (schoolTerm != null &&
-              termReady &&
-              termRefresh != null &&
-              (termRefresh.isLoading || termRefresh.hasError))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
-              child: SchoolSyncStatus(
-                available: sourceReady,
-                refresh: termRefresh,
-                syncedAt: cache.value?.syncedAt,
-                label: '读取此学期课表',
-                restoring: restoring,
-                reconnect: const SchoolReconnectButton(),
-              ),
-            ),
-          if (schoolTerm != null && !termReady)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-              child: _termNotice(
-                schoolTerm,
-                termRefresh,
-                sourceReady: sourceReady,
-              ),
-            ),
-          if (semester != null && data.value != null)
-            WeekTimetable(
-              key: ValueKey((semester.id, semester.start, semester.weeks)),
-              semester: semester,
-              week: week,
-              today: today,
-              timetable: data.value!,
-              schedule: schedule,
-              conflicts: conflicts,
-              now: now,
-              onWeekChanged: (value) => setState(() => _week = value),
-              onCourse: (course) => showCourseDetails(
-                context,
-                repository,
-                semester,
-                course,
-                localRepository: localCourseStoreOf(repository),
-              ),
-              onExam: (events, date) =>
-                  showScheduleExam(context, ref, events, date: date),
-              onDate: (date) => showDateSchedule(
-                context,
-                ref,
-                date,
-                semesterId: semester.id,
-                showExams: showExams,
-              ),
-            )
-          else
-            DataPanel(
-              value: data,
-              retry: () {
-                ref.invalidate(timetableStreamProvider);
-                ref.invalidate(schoolTimetableCacheStreamProvider);
-              },
-              builder: (_) => StatePanel(
-                refresh.isLoading && sourceReady ? '正在读取课表' : '还没有课表',
-                '打开课表页时会自动读取教务课表。',
-                icon: Icons.calendar_month_outlined,
-              ),
-            ),
-          if (schedule != null) ...[
-            if (semester == null)
-              TextButton.icon(
-                onPressed: () => _pickDate(today, showExams),
-                icon: const Icon(Icons.calendar_month_outlined),
-                label: const Text('按日期查看日程'),
-              ),
-            _outsideTermExams(schedule, terms),
+            if (schedule != null || window.hasRail) ...[
+              if (semester == null)
+                TextButton.icon(
+                  onPressed: () => _pickDate(today, showExams),
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  label: const Text('按日期查看日程'),
+                ),
+              if (schedule != null) _outsideTermExams(schedule, terms),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -394,10 +501,21 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       lastDate: DateTime(2100, 12, 31),
     );
     if (!mounted || date == null) return;
+    await _openDate(calendarDate(date), showExams: showExams);
+  }
+
+  Future<void> _openDate(
+    DateTime date, {
+    String? semesterId,
+    bool showExams = true,
+  }) async {
+    _selectDate(date, semesterId: semesterId);
+    if (CampusWindow.of(context).hasRail) return;
     await showDateSchedule(
       context,
       ref,
-      calendarDate(date),
+      date,
+      semesterId: semesterId,
       showExams: showExams,
     );
   }
@@ -468,7 +586,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
               '${shortDate(entry.date)} · ${entry.event.timeLabel}',
             ),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => showDateSchedule(context, ref, entry.date),
+            onTap: () => _openDate(entry.date),
           ),
       ],
     );

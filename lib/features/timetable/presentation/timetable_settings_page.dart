@@ -2,16 +2,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/widgets/responsive.dart';
 import '../../../core/diagnostics/diagnostics.dart';
 import '../../../core/storage/settings.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../../../core/widgets/screen.dart';
 import '../../profile/data/course_reminders.dart';
+import '../data/timetable_appearance_preferences.dart';
+import '../domain/timetable_appearance.dart';
+import 'timetable_appearance_dialog.dart';
 
-/// Unified timetable preferences: exam display, course reminders and exam
-/// conflict notifications. All three switches use the existing settings fields
-/// so upgrades keep the user's previous choices.
 class TimetableSettingsPage extends ConsumerStatefulWidget {
   const TimetableSettingsPage({super.key});
 
@@ -23,6 +24,7 @@ class TimetableSettingsPage extends ConsumerStatefulWidget {
 class _TimetableSettingsPageState extends ConsumerState<TimetableSettingsPage>
     with WidgetsBindingObserver {
   bool _busy = false;
+  bool _savingAppearance = false;
   bool? _notificationsAllowed;
 
   SettingsController get _settings => ref.read(settingsProvider.notifier);
@@ -98,6 +100,19 @@ class _TimetableSettingsPageState extends ConsumerState<TimetableSettingsPage>
     return null;
   }, refreshReminders: false);
 
+  Future<void> _editAppearance(TimetableAppearance appearance) async {
+    final selection = await showTimetableAppearanceDialog(context, appearance);
+    if (selection == null || !mounted) return;
+    setState(() => _savingAppearance = true);
+    try {
+      await ref.read(timetableAppearanceProvider.notifier).save(selection);
+    } catch (_) {
+      if (mounted) showMessage(context, '课表外观保存失败，请重试。');
+    } finally {
+      if (mounted) setState(() => _savingAppearance = false);
+    }
+  }
+
   Future<void> _setCourseReminders(bool enabled) => _run((service) async {
     if (!enabled) {
       await _settings.setReminder(0);
@@ -137,6 +152,7 @@ class _TimetableSettingsPageState extends ConsumerState<TimetableSettingsPage>
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final settings = ref.watch(settingsProvider).value;
+    final appearance = ref.watch(timetableAppearanceProvider);
     final status = ref.watch(reminderSyncProvider);
     final result = status.value;
     final service = ref.watch(reminderServiceProvider);
@@ -149,273 +165,292 @@ class _TimetableSettingsPageState extends ConsumerState<TimetableSettingsPage>
     final remindersAvailable = !locked && service.supported;
     return Scaffold(
       appBar: AppBar(title: const Text('课表设置')),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            if (loading) const LinearProgressIndicator(minHeight: 2),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-                children: [
-                  const _SettingsHeading('显示设置'),
-                  const SizedBox(height: 8),
-                  Card(
-                    child: SwitchListTile(
-                      title: const Text('在课表中显示考试'),
-                      subtitle: const Text('在周课表中展示考试安排'),
-                      value: settings?.showExamsInTimetable ?? true,
-                      onChanged: locked ? null : _setShowExams,
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  const _SettingsHeading('通知提醒'),
-                  const SizedBox(height: 8),
-                  Card(
-                    child: Column(
-                      children: [
-                        SwitchListTile(
-                          title: const Text('课程提醒'),
-                          subtitle: const Text('在课程开始前发送通知'),
-                          value: lead > 0,
-                          onChanged: remindersAvailable
-                              ? _setCourseReminders
-                              : null,
-                        ),
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    Icons.schedule_rounded,
-                                    size: 20,
-                                    color: colors.primary,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      '上课前提醒',
-                                      style: theme.textTheme.titleMedium,
-                                    ),
-                                  ),
-                                  Text(
-                                    lead == 0 ? '已关闭' : '提前 $lead 分钟',
-                                    style: theme.textTheme.labelMedium
-                                        ?.copyWith(
-                                          color: colors.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                service.supported
-                                    ? '选择在课程开始前多久推送本地通知。'
-                                    : '当前设备不支持本地通知，无法接收课程提醒。',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                  height: 1.45,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final minutes in const [
-                                    0,
-                                    5,
-                                    10,
-                                    15,
-                                    30,
-                                  ])
-                                    ChoiceChip(
-                                      label: Text(
-                                        minutes == 0 ? '关闭' : '$minutes 分钟',
-                                      ),
-                                      selected: lead == minutes,
-                                      showCheckmark: false,
-                                      visualDensity: VisualDensity.compact,
-                                      onSelected: remindersAvailable
-                                          ? (_) => _setLead(minutes)
-                                          : null,
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (service.isAndroid && lead > 0) ...[
-                          const Divider(height: 1, indent: 16, endIndent: 16),
-                          ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                            ),
-                            leading: const Icon(Icons.alarm_on_outlined),
-                            title: const Text('允许精确定时'),
-                            subtitle: const Text('在系统的「闹钟和提醒」中授权，避免提醒被延迟'),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: _busy
-                                ? null
-                                : () => _run(
-                                    (service) async =>
-                                        await service.requestExactPermission()
-                                        ? null
-                                        : '精确定时未授权，可选择允许非精确定时。',
-                                  ),
-                          ),
-                          const Divider(height: 1, indent: 16, endIndent: 16),
+      body: CampusContentWidth(
+        maxWidth: 760,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              if (loading) const LinearProgressIndicator(minHeight: 2),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                  children: [
+                    const _SettingsHeading('显示设置'),
+                    const SizedBox(height: 8),
+                    Card(
+                      child: Column(
+                        children: [
                           SwitchListTile(
+                            title: const Text('在课表中显示考试'),
+                            subtitle: const Text('在周课表中展示考试安排'),
+                            value: settings?.showExamsInTimetable ?? true,
+                            onChanged: locked ? null : _setShowExams,
+                          ),
+                          const Divider(height: 1, indent: 16, endIndent: 16),
+                          ListTile(
+                            title: const Text('课表外观'),
+                            subtitle: const Text('格子高度、圆角、文字与网格线'),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: _savingAppearance || appearance.isLoading
+                                ? null
+                                : () => _editAppearance(
+                                    appearance.value ??
+                                        TimetableAppearance.defaults,
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    const _SettingsHeading('通知提醒'),
+                    const SizedBox(height: 8),
+                    Card(
+                      child: Column(
+                        children: [
+                          SwitchListTile(
+                            title: const Text('课程提醒'),
+                            subtitle: const Text('在课程开始前发送通知'),
+                            value: lead > 0,
+                            onChanged: remindersAvailable
+                                ? _setCourseReminders
+                                : null,
+                          ),
+                          const Divider(height: 1, indent: 16, endIndent: 16),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.schedule_rounded,
+                                      size: 20,
+                                      color: colors.primary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '上课前提醒',
+                                        style: theme.textTheme.titleMedium,
+                                      ),
+                                    ),
+                                    Text(
+                                      lead == 0 ? '已关闭' : '提前 $lead 分钟',
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  service.supported
+                                      ? '选择在课程开始前多久推送本地通知。'
+                                      : '当前设备不支持本地通知，无法接收课程提醒。',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                    height: 1.45,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final minutes in const [
+                                      0,
+                                      5,
+                                      10,
+                                      15,
+                                      30,
+                                    ])
+                                      ChoiceChip(
+                                        label: Text(
+                                          minutes == 0 ? '关闭' : '$minutes 分钟',
+                                        ),
+                                        selected: lead == minutes,
+                                        showCheckmark: false,
+                                        visualDensity: VisualDensity.compact,
+                                        onSelected: remindersAvailable
+                                            ? (_) => _setLead(minutes)
+                                            : null,
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (service.isAndroid && lead > 0) ...[
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                            ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              leading: const Icon(Icons.alarm_on_outlined),
+                              title: const Text('允许精确定时'),
+                              subtitle: const Text('在系统的「闹钟和提醒」中授权，避免提醒被延迟'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: _busy
+                                  ? null
+                                  : () => _run(
+                                      (service) async =>
+                                          await service.requestExactPermission()
+                                          ? null
+                                          : '精确定时未授权，可选择允许非精确定时。',
+                                    ),
+                            ),
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                            SwitchListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              title: const Text('允许非精确定时'),
+                              subtitle: const Text('精确定时不可用时采用，系统可能延迟提醒'),
+                              value: settings?.allowInexactReminders ?? false,
+                              onChanged: _busy
+                                  ? null
+                                  : (enabled) => _run((_) async {
+                                      await _settings.setInexactReminders(
+                                        enabled,
+                                      );
+                                      return null;
+                                    }),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _ReminderStatusCard(
+                      status: result,
+                      loading: loading,
+                      busy: _busy,
+                    ),
+                    const SizedBox(height: 10),
+                    Card(
+                      child: SwitchListTile(
+                        title: const Text('考试冲突提醒'),
+                        subtitle: const Text('教务课表更新后发现新增考试冲突时通知'),
+                        value: settings?.examConflictReminders ?? true,
+                        onChanged: remindersAvailable
+                            ? _setExamConflictReminders
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    const _SettingsHeading('通知诊断'),
+                    const SizedBox(height: 8),
+                    Card(
+                      child: Column(
+                        children: [
+                          ListTile(
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
                             ),
-                            title: const Text('允许非精确定时'),
-                            subtitle: const Text('精确定时不可用时采用，系统可能延迟提醒'),
-                            value: settings?.allowInexactReminders ?? false,
-                            onChanged: _busy
-                                ? null
-                                : (enabled) => _run((_) async {
-                                    await _settings.setInexactReminders(
-                                      enabled,
-                                    );
-                                    return null;
-                                  }),
+                            leading: const Icon(Icons.notifications_outlined),
+                            title: const Text('通知权限'),
+                            subtitle: Text(
+                              !service.supported
+                                  ? '当前设备不支持本地通知'
+                                  : switch (_notificationsAllowed) {
+                                      null => '正在检查通知权限…',
+                                      true => '已允许，课程提醒与考试冲突提醒可正常送达',
+                                      false => '未允许，点击申请通知权限',
+                                    },
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: remindersAvailable
+                                ? _requestNotificationPermission
+                                : null,
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  _ReminderStatusCard(
-                    status: result,
-                    loading: loading,
-                    busy: _busy,
-                  ),
-                  const SizedBox(height: 10),
-                  Card(
-                    child: SwitchListTile(
-                      title: const Text('考试冲突提醒'),
-                      subtitle: const Text('教务课表更新后发现新增考试冲突时通知'),
-                      value: settings?.examConflictReminders ?? true,
-                      onChanged: remindersAvailable
-                          ? _setExamConflictReminders
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  const _SettingsHeading('通知诊断'),
-                  const SizedBox(height: 8),
-                  Card(
-                    child: Column(
-                      children: [
-                        ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                          ),
-                          leading: const Icon(Icons.notifications_outlined),
-                          title: const Text('通知权限'),
-                          subtitle: Text(
-                            !service.supported
-                                ? '当前设备不支持本地通知'
-                                : switch (_notificationsAllowed) {
-                                    null => '正在检查通知权限…',
-                                    true => '已允许，课程提醒与考试冲突提醒可正常送达',
-                                    false => '未允许，点击申请通知权限',
-                                  },
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: remindersAvailable
-                              ? _requestNotificationPermission
-                              : null,
-                        ),
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                        ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                          ),
-                          leading: const Icon(Icons.send_outlined),
-                          title: const Text('发送测试通知'),
-                          subtitle: const Text('立即验证提醒能否送达通知中心'),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: remindersAvailable
-                              ? () => _run((service) async {
-                                  return switch (await service.sendTest()) {
-                                    ReminderTestResult.submitted =>
-                                      '已向系统提交测试通知，请查看通知中心。',
-                                    ReminderTestResult.permissionDenied =>
-                                      '请在系统设置中允许 NEUQ One 的通知。',
-                                    ReminderTestResult.unsupported =>
-                                      '当前设备不支持测试通知。',
-                                  };
-                                })
-                              : null,
-                        ),
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                        ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                          ),
-                          leading: const Icon(Icons.settings_outlined),
-                          title: const Text('打开系统通知设置'),
-                          subtitle: const Text('管理通知权限与提醒渠道'),
-                          trailing: const Icon(Icons.open_in_new, size: 18),
-                          onTap: remindersAvailable
-                              ? () => _run(
-                                  (service) async =>
-                                      await service.openNotificationSettings()
-                                      ? null
-                                      : '请在设备设置中找到 NEUQ One，打开通知。',
-                                )
-                              : null,
-                        ),
-                        if (failed) ...[
                           const Divider(height: 1, indent: 16, endIndent: 16),
                           ListTile(
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
                             ),
-                            leading: const Icon(Icons.refresh_rounded),
-                            title: const Text('重试排程'),
-                            subtitle: const Text('重新核对课表并安排后续提醒'),
+                            leading: const Icon(Icons.send_outlined),
+                            title: const Text('发送测试通知'),
+                            subtitle: const Text('立即验证提醒能否送达通知中心'),
                             trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: _busy
-                                ? null
-                                : () => ref.invalidate(reminderSyncProvider),
+                            onTap: remindersAvailable
+                                ? () => _run((service) async {
+                                    return switch (await service.sendTest()) {
+                                      ReminderTestResult.submitted =>
+                                        '已向系统提交测试通知，请查看通知中心。',
+                                      ReminderTestResult.permissionDenied =>
+                                        '请在系统设置中允许 NEUQ One 的通知。',
+                                      ReminderTestResult.unsupported =>
+                                        '当前设备不支持测试通知。',
+                                    };
+                                  })
+                                : null,
                           ),
+                          const Divider(height: 1, indent: 16, endIndent: 16),
+                          ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                            ),
+                            leading: const Icon(Icons.settings_outlined),
+                            title: const Text('打开系统通知设置'),
+                            subtitle: const Text('管理通知权限与提醒渠道'),
+                            trailing: const Icon(Icons.open_in_new, size: 18),
+                            onTap: remindersAvailable
+                                ? () => _run(
+                                    (service) async =>
+                                        await service.openNotificationSettings()
+                                        ? null
+                                        : '请在设备设置中找到 NEUQ One，打开通知。',
+                                  )
+                                : null,
+                          ),
+                          if (failed) ...[
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                            ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              leading: const Icon(Icons.refresh_rounded),
+                              title: const Text('重试排程'),
+                              subtitle: const Text('重新核对课表并安排后续提醒'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: _busy
+                                  ? null
+                                  : () => ref.invalidate(reminderSyncProvider),
+                            ),
+                          ],
                         ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.info_outline_rounded,
-                        size: 15,
-                        color: colors.onSurfaceVariant,
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '打开 App 或回到前台时会补排后续课程，所有提醒时间均为北京时间。'
-                          '通知能否准时显示也取决于设备设置。',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                            height: 1.5,
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
+                          size: 15,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '打开 App 或回到前台时会补排后续课程，所有提醒时间均为北京时间。'
+                            '通知能否准时显示也取决于设备设置。',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                              height: 1.5,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/time/neuq_periods.dart';
 import '../domain/local_course.dart';
@@ -11,21 +12,28 @@ Future<CoursePeriodChoice?> showPeriodPicker(
   required int weekday,
   required int startPeriod,
   required int endPeriod,
-}) => showModalBottomSheet<CoursePeriodChoice>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  backgroundColor: Theme.of(context).colorScheme.surface,
-  shape: const RoundedRectangleBorder(
-    borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-  ),
-  builder: (context) => _PeriodPickerSheet(
-    weekday: weekday,
-    startPeriod: startPeriod,
-    endPeriod: endPeriod,
-  ),
-);
+}) {
+  final isGlass = Theme.of(context).extension<GlassPalette>() != null;
+  return showModalBottomSheet<CoursePeriodChoice>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: !isGlass,
+    backgroundColor: glassModalSheetBackground(context),
+    barrierColor: glassModalBarrierColor(context),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    builder: (context) => LiquidGlassSheet(
+      showDragHandle: isGlass,
+      child: _PeriodPickerSheet(
+        weekday: weekday,
+        startPeriod: startPeriod,
+        endPeriod: endPeriod,
+      ),
+    ),
+  );
+}
 
 class _PeriodPickerSheet extends StatefulWidget {
   const _PeriodPickerSheet({

@@ -107,7 +107,7 @@ class Classrooms extends Notifier<ClassroomsState> {
             lastModified: cached?.lastModified,
           )
         : null;
-    final response = await _fetch(
+    final (response, history) = await _fetch(
       force || newDay || previousAttempt != null,
       previous,
       validators,
@@ -116,7 +116,10 @@ class Classrooms extends Notifier<ClassroomsState> {
     if (!current()) return;
     if (response == null) {
       _consecutiveFailures = (_consecutiveFailures + 1).clamp(0, 4);
-      state = ClassroomsState(snapshot: previous, refreshFailed: true);
+      state = ClassroomsState(
+        snapshot: history ?? previous,
+        refreshFailed: true,
+      );
       return;
     }
     final (payload, snapshot) = response.body ?? (cached!.payload, previous!);
@@ -156,14 +159,15 @@ class Classrooms extends Notifier<ClassroomsState> {
     }
   }
 
-  Future<PublicDataResponse<(String, ClassroomWeek)>?> _fetch(
+  Future<(PublicDataResponse<(String, ClassroomWeek)>?, ClassroomWeek?)> _fetch(
     bool revalidate,
     ClassroomWeek? previous,
     PublicDataValidators? validators,
     DateTime Function() clock,
   ) async {
+    ClassroomWeek? history;
     try {
-      return await ref
+      final response = await ref
           .read(publicDataClientProvider)
           .getJson(
             _path,
@@ -176,20 +180,34 @@ class Classrooms extends Notifier<ClassroomsState> {
               final parsed = readClassroomWeek(body);
               final now = clock().toUtc();
               if (parsed.generatedAt.isAfter(
-                    now.add(const Duration(minutes: 5)),
-                  ) ||
-                  !_hasCurrentSlots(parsed, now)) {
+                now.add(const Duration(minutes: 5)),
+              )) {
                 throw const FormatException('空教室快照不在有效期内');
               }
               if (previous != null &&
                   parsed.generatedAt.isBefore(previous.generatedAt)) {
                 throw const FormatException('空教室快照早于当前数据');
               }
+              if (!_hasCurrentSlots(parsed, now)) {
+                // Prefer a fresh mirror. Keep a historical candidate for display
+                // when neither source nor the device has a usable snapshot.
+                final today = campusDateAt(now);
+                final candidate = history;
+                if (parsed.days.containsKey(today) &&
+                    _hasDatedRecords(parsed, today) &&
+                    (previous == null || !_hasDatedRecords(previous, today)) &&
+                    (candidate == null ||
+                        parsed.generatedAt.isAfter(candidate.generatedAt))) {
+                  history = parsed;
+                }
+                throw const FormatException('空教室快照不在有效期内');
+              }
               return (body, parsed);
             },
           );
+      return (response, null);
     } on PublicDataException {
-      return null;
+      return (null, history);
     }
   }
 
@@ -204,6 +222,15 @@ class Classrooms extends Notifier<ClassroomsState> {
               ),
         );
   }
+
+  bool _hasDatedRecords(ClassroomWeek snapshot, DateTime today) =>
+      snapshot.days.entries.any(
+        (day) =>
+            !day.key.isBefore(today) &&
+            day.value.buildings.values.any(
+              (slots) => slots.values.any((slot) => slot.rooms != null),
+            ),
+      );
 
   bool _shouldRefresh(
     DateTime now,

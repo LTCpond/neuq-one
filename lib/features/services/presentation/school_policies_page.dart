@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfx/pdfx.dart';
 
+import '../../../core/widgets/responsive.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../../../core/widgets/screen.dart';
@@ -21,59 +22,62 @@ class SchoolPoliciesPage extends ConsumerWidget {
     final theme = Theme.of(context);
     return CampusScreen(
       title: '学校政策',
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: [
-          Text(
-            '文件来源：东北大学秦皇岛分校',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+      body: CampusContentWidth(
+        maxWidth: 760,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          children: [
+            Text(
+              '文件来源：东北大学秦皇岛分校',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          DataPanel(
-            value: catalog,
-            retry: () => ref.invalidate(schoolPoliciesProvider),
-            builder: (data) {
-              final policies = data.policies;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (data.isOffline || data.updatedAt != null)
-                    _CatalogStatus(data: data),
-                  if (policies.isEmpty)
-                    const StatePanel(
-                      '暂无学校政策',
-                      '政策发布后会显示在这里。',
-                      icon: Icons.description_outlined,
-                    ),
-                  for (final policy in policies)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Card(
-                        clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                          leading: CampusIconBadge(
-                            background: theme.colorScheme.primaryContainer,
-                            foreground: theme.colorScheme.onPrimaryContainer,
-                            child: const Icon(Icons.picture_as_pdf_outlined),
-                          ),
-                          title: Text(policy.shortTitle),
-                          subtitle: Text('${policy.category} · PDF'),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                              builder: (_) => _SchoolPolicyPreview(policy),
+            const SizedBox(height: 8),
+            DataPanel(
+              value: catalog,
+              retry: () => ref.invalidate(schoolPoliciesProvider),
+              builder: (data) {
+                final policies = data.policies;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (data.isOffline || data.updatedAt != null)
+                      _CatalogStatus(data: data),
+                    if (policies.isEmpty)
+                      const StatePanel(
+                        '暂无学校政策',
+                        '政策发布后会显示在这里。',
+                        icon: Icons.description_outlined,
+                      ),
+                    for (final policy in policies)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Card(
+                          clipBehavior: Clip.antiAlias,
+                          child: ListTile(
+                            leading: CampusIconBadge(
+                              background: theme.colorScheme.primaryContainer,
+                              foreground: theme.colorScheme.onPrimaryContainer,
+                              child: const Icon(Icons.picture_as_pdf_outlined),
+                            ),
+                            title: Text(policy.shortTitle),
+                            subtitle: Text('${policy.category} · PDF'),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => Navigator.of(context).push<void>(
+                              MaterialPageRoute(
+                                builder: (_) => _SchoolPolicyPreview(policy),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -147,23 +151,26 @@ class _SchoolPolicyPreviewState extends ConsumerState<_SchoolPolicyPreview> {
           ),
         ],
       ),
-      body: SafeArea(
-        child: pdf.when(
-          data: (bytes) => _PolicyPdfView(bytes: bytes),
-          loading: () => const _PdfLoading(),
-          error: (_, _) => ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              StatePanel(
-                '暂时无法读取政策文件',
-                '请检查网络连接后重试。',
-                icon: Icons.error_outline,
-                action: OutlinedButton(
-                  onPressed: () => ref.invalidate(provider),
-                  child: const Text('重试'),
+      body: CampusContentWidth(
+        maxWidth: 920,
+        child: SafeArea(
+          child: pdf.when(
+            data: (bytes) => _PolicyPdfView(bytes: bytes),
+            loading: () => const _PdfLoading(),
+            error: (_, _) => ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                StatePanel(
+                  '暂时无法读取政策文件',
+                  '请检查网络连接后重试。',
+                  icon: Icons.error_outline,
+                  action: OutlinedButton(
+                    onPressed: () => ref.invalidate(provider),
+                    child: const Text('重试'),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

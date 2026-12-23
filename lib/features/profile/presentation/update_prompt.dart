@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/diagnostics/diagnostics.dart';
 import '../../../core/network/official_browser.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/widgets/screen.dart';
 import '../data/app_updates.dart';
 
@@ -246,6 +247,7 @@ Future<void> _showUpdate(
 ) async {
   final dialog = showDialog<String>(
     context: context,
+    barrierColor: glassModalBarrierColor(context),
     builder: (context) => _AppUpdateDialog(offer),
   );
   onShown();
@@ -266,7 +268,7 @@ class _AppUpdateDialog extends StatelessWidget {
     final download = offer.download;
     final title =
         'NEUQ One v${offer.latestVersion}${offer.prerelease ? ' 公测版' : ''}';
-    return AlertDialog(
+    return LiquidGlassDialog(
       scrollable: true,
       title: const Text('发现新版本'),
       content: Column(

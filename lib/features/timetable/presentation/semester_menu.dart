@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../domain/timetable.dart';
 
@@ -21,7 +22,9 @@ class SemesterMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
     final selectedName = selected?.name ?? '全部学期';
     final (year, name) = _semesterLabel(selectedName);
     return PopupMenuButton<String>(
@@ -35,7 +38,7 @@ class SemesterMenu extends StatelessWidget {
         }
       },
       position: PopupMenuPosition.under,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(13),
       itemBuilder: (context) => [
         if (onSelectAll != null)
           CheckedPopupMenuItem<String>(
@@ -54,8 +57,14 @@ class SemesterMenu extends StatelessWidget {
         width: 96,
         height: campusToolbarControlSize,
         decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(12),
+          color: glass != null ? glass.fill(2) : colors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: glass != null
+                ? Colors.white.withValues(alpha: glass.isDark ? .14 : .42)
+                : colors.outlineVariant.withValues(alpha: .7),
+            width: .75,
+          ),
         ),
         child: Semantics(
           value: selectedName,

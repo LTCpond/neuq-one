@@ -1,12 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../theme/liquid_glass.dart';
 
 /// Equal-width segmented control used by campus filters such as the classroom
-/// building picker and the academic center sections.
+/// building picker, academic center sections, and employment kind switcher.
 ///
-/// The selected segment uses the brand cobalt blue, while the track follows the
-/// Material 3 high surface container so both light and dark themes stay legible.
+/// In the default theme it uses a sliding cobalt pill on a high surface track.
+/// In Liquid Glass it uses a Lens-style recessed translucent capsule with a
+/// colorless slidable convex crystal lens (supporting both tap and horizontal
+/// drag scrubbing).
 class CampusSegmentedPicker<T> extends StatelessWidget {
   const CampusSegmentedPicker({
     super.key,
@@ -23,22 +27,87 @@ class CampusSegmentedPicker<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final index = values.indexOf(selected);
+    final duration = CampusMotion.duration(
+      context,
+      CampusMotion.mediumDuration,
+    );
+
+    final row = Row(
+      children: [
+        for (final value in values)
+          Expanded(
+            child: _Segment(
+              label: labelOf(value),
+              selected: value == selected,
+              glass: glass,
+              duration: duration,
+              onTap: () => onChanged(value),
+            ),
+          ),
+      ],
+    );
+
+    if (glass != null) {
+      return LiquidGlassSlidingControl(
+        index: index,
+        count: values.length,
+        onSelected: (nextIndex) => onChanged(values[nextIndex]),
+        trackRadius: 999,
+        lensRadius: 999,
+        padding: const EdgeInsets.all(4),
+        lensKey: const ValueKey('campus-segmented-thumb'),
+        child: row,
+      );
+    }
+
+    final thumb = DecoratedBox(
+      key: const ValueKey('campus-segmented-thumb'),
+      decoration: BoxDecoration(
+        color: CampusPalette.of(context).brand,
+        borderRadius: BorderRadius.circular(11),
+        boxShadow: [
+          BoxShadow(
+            color: CampusPalette.of(context).brand.withValues(alpha: .24),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+            spreadRadius: -2,
+          ),
+        ],
+      ),
+    );
+
     return Material(
       color: colors.surfaceContainerHigh,
       borderRadius: BorderRadius.circular(14),
       child: Padding(
         padding: const EdgeInsets.all(4),
-        child: Row(
+        child: Stack(
           children: [
-            for (final value in values)
-              Expanded(
-                child: _Segment(
-                  label: labelOf(value),
-                  selected: value == selected,
-                  onTap: () => onChanged(value),
+            if (index >= 0)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedAlign(
+                    alignment: AlignmentDirectional(
+                      values.length == 1
+                          ? 0
+                          : 2 * index / (values.length - 1) - 1,
+                      0,
+                    ),
+                    duration: duration,
+                    curve: CampusMotion.springCurve,
+                    child: FractionallySizedBox(
+                      widthFactor: 1 / values.length,
+                      heightFactor: 1,
+                      child: thumb,
+                    ),
+                  ),
                 ),
               ),
+            Material(type: MaterialType.transparency, child: row),
           ],
         ),
       ),
@@ -50,41 +119,44 @@ class _Segment extends StatelessWidget {
   const _Segment({
     required this.label,
     required this.selected,
+    required this.glass,
+    required this.duration,
     required this.onTap,
   });
 
   final String label;
   final bool selected;
+  final GlassPalette? glass;
+  final Duration duration;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final selectedColor = glass != null ? colors.onSurface : Colors.white;
+    final unselectedColor = glass != null
+        ? colors.onSurface.withValues(alpha: .66)
+        : colors.onSurfaceVariant;
     return Semantics(
       button: true,
       selected: selected,
-      child: Ink(
-        decoration: BoxDecoration(
-          color: selected ? campusBlue : Colors.transparent,
-          borderRadius: BorderRadius.circular(11),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(11),
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 38),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
-              child: Center(
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? Colors.white : colors.onSurfaceVariant,
-                  ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(glass != null ? 999 : 11),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 38),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+            child: Center(
+              child: AnimatedDefaultTextStyle(
+                duration: duration,
+                curve: CampusMotion.easeOutCurve,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: selected ? selectedColor : unselectedColor,
                 ),
+                child: Text(label, textAlign: TextAlign.center),
               ),
             ),
           ),

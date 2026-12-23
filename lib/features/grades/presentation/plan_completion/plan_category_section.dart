@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/theme/liquid_glass.dart';
 import '../../domain/plan_completion.dart';
 import 'plan_category_header.dart';
 import 'plan_completion_model.dart';
@@ -17,6 +18,9 @@ class PlanCategorySection extends StatelessWidget {
     required this.expandedKeys,
     required this.onToggle,
     required this.onCourseTap,
+    this.selectedRoot,
+    this.onSelectRoot,
+    this.detailsOnly = false,
   });
 
   final PlanCompletionTree tree;
@@ -25,10 +29,16 @@ class PlanCategorySection extends StatelessWidget {
   final Set<String> expandedKeys;
   final ValueChanged<PlanCategoryNode> onToggle;
   final void Function(PlanCategoryNode node, PlanCourse course) onCourseTap;
+  final PlanCategoryNode? selectedRoot;
+  final ValueChanged<PlanCategoryNode>? onSelectRoot;
+  final bool detailsOnly;
 
   @override
   Widget build(BuildContext context) {
-    final roots = tree.visibleFor(filter, statusOf);
+    final roots = detailsOnly
+        ? [?selectedRoot]
+        : tree.visibleFor(filter, statusOf);
+    final selectRoot = onSelectRoot;
     if (roots.isEmpty) {
       return SliverPadding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -41,17 +51,49 @@ class PlanCategorySection extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverList.builder(
         itemCount: roots.length,
-        itemBuilder: (context, index) => _PlanCategoryBlock(
-          key: ValueKey(roots[index].key),
-          node: roots[index],
-          filter: filter,
-          statusOf: statusOf,
-          expandedKeys: expandedKeys,
-          onToggle: onToggle,
-          onCourseTap: onCourseTap,
-          isFirst: index == 0,
-          isLast: index == roots.length - 1,
-        ),
+        itemBuilder: (context, index) {
+          final node = roots[index];
+          if (selectRoot != null) {
+            final selected = node.key == selectedRoot?.key;
+            final glass = Theme.of(context).extension<GlassPalette>();
+            final colors = Theme.of(context).colorScheme;
+            return Card(
+              clipBehavior: Clip.antiAlias,
+              color: selected
+                  ? (glass != null
+                        ? glass.tintedFill(
+                            colors.primary,
+                            level: 2,
+                            strength: .16,
+                          )
+                        : colors.primaryContainer)
+                  : null,
+              child: Semantics(
+                button: true,
+                selected: selected,
+                child: PlanCategoryHeader(
+                  node: node,
+                  isChild: false,
+                  expanded: false,
+                  canExpand: false,
+                  onTap: () => selectRoot(node),
+                ),
+              ),
+            );
+          }
+          return _PlanCategoryBlock(
+            key: ValueKey(roots[index].key),
+            node: roots[index],
+            filter: filter,
+            statusOf: statusOf,
+            expandedKeys: expandedKeys,
+            onToggle: onToggle,
+            onCourseTap: onCourseTap,
+            isFirst: index == 0,
+            isLast: index == roots.length - 1,
+            showDetails: detailsOnly,
+          );
+        },
       ),
     );
   }
@@ -68,6 +110,7 @@ class _PlanCategoryBlock extends StatelessWidget {
     required this.onCourseTap,
     required this.isFirst,
     required this.isLast,
+    required this.showDetails,
   });
 
   final PlanCategoryNode node;
@@ -78,21 +121,34 @@ class _PlanCategoryBlock extends StatelessWidget {
   final void Function(PlanCategoryNode node, PlanCourse course) onCourseTap;
   final bool isFirst;
   final bool isLast;
+  final bool showDetails;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
     final courses = node.coursesFor(filter, statusOf);
     final children = node.childrenFor(filter, statusOf);
     final hasContent = courses.isNotEmpty || children.isNotEmpty;
-    final expanded = hasContent && expandedKeys.contains(node.key);
+    final expanded =
+        hasContent && (showDetails || expandedKeys.contains(node.key));
+    final radius = BorderRadius.vertical(
+      top: Radius.circular(isFirst ? (glass != null ? 20 : 16) : 0),
+      bottom: Radius.circular(isLast ? (glass != null ? 20 : 16) : 0),
+    );
+    final rimColor = glass != null
+        ? Colors.white.withValues(alpha: glass.isDark ? .14 : .48)
+        : null;
     return Container(
       decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(isFirst ? 16 : 0),
-          bottom: Radius.circular(isLast ? 16 : 0),
-        ),
+        color: glass != null ? glass.fill(1) : colors.surface,
+        borderRadius: radius,
+        border: rimColor == null
+            ? null
+            : Border(
+                top: isFirst ? BorderSide(color: rimColor) : BorderSide.none,
+              ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -102,8 +158,8 @@ class _PlanCategoryBlock extends StatelessWidget {
             node: node,
             isChild: false,
             expanded: expanded,
-            canExpand: hasContent,
-            onTap: hasContent ? () => onToggle(node) : null,
+            canExpand: hasContent && !showDetails,
+            onTap: hasContent && !showDetails ? () => onToggle(node) : null,
           ),
           AnimatedSize(
             duration: const Duration(milliseconds: 180),
@@ -209,13 +265,15 @@ class _PlanFilterEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 26, 20, 26),
       decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(16),
+        color: glass != null ? glass.fill(1) : colors.surface,
+        borderRadius: BorderRadius.circular(glass != null ? 20 : 16),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,

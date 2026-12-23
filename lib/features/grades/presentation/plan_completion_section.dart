@@ -5,6 +5,7 @@ import '../../../app/school_reconnect_button.dart';
 import '../../../core/auth/school_auth.dart';
 import '../../../core/database/school_data.dart';
 import '../../../core/widgets/campus_components.dart';
+import '../../../core/widgets/responsive.dart';
 import '../../../core/widgets/school_sync_status.dart';
 import '../../../core/widgets/screen.dart';
 import '../domain/plan_completion.dart';
@@ -48,6 +49,7 @@ class PlanCompletionSection extends ConsumerStatefulWidget {
 class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
   final _expanded = <String>{};
   var _filter = PlanCourseFilter.all;
+  String? _selectedRoot;
 
   void _toggle(PlanCategoryNode node) {
     setState(() {
@@ -111,27 +113,68 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
     final hasContent = tree != null && tree.roots.isNotEmpty;
     final loading =
         available && report == null && (cache.isLoading || refresh.isLoading);
+    final split = CampusWindow.of(context).hasPanes && hasContent;
+    final roots = split
+        ? tree.visibleFor(_filter, statusOf)
+        : const <PlanCategoryNode>[];
+    final selectedRoot =
+        roots.where((root) => root.key == _selectedRoot).firstOrNull ??
+        roots.firstOrNull;
 
     return Stack(
       children: [
-        RefreshIndicator(
-          color: colors.primary,
-          backgroundColor: colors.surface,
-          onRefresh: reload,
-          child: CustomScrollView(
-            key: const PageStorageKey('plan-completion-scroll'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: _slivers(
-              refresh: refresh,
-              cache: cache,
-              report: report,
-              tree: tree,
-              available: available,
-              restoring: restoring,
-              hasContent: hasContent,
-              loading: loading,
-              statusOf: statusOf,
-              reload: reload,
+        CampusPanes(
+          gap: 0,
+          sideWidth: (width) => width * .60,
+          side: split
+              ? CustomScrollView(
+                  primary: false,
+                  key: PageStorageKey((
+                    'plan-category-details',
+                    selectedRoot?.key,
+                  )),
+                  slivers: [
+                    const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                    if (selectedRoot != null)
+                      PlanCategorySection(
+                        tree: tree,
+                        filter: _filter,
+                        statusOf: statusOf,
+                        expandedKeys: _expanded,
+                        onToggle: _toggle,
+                        onCourseTap: _openCourse,
+                        selectedRoot: selectedRoot,
+                        detailsOnly: true,
+                      ),
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: 24 + MediaQuery.paddingOf(context).bottom,
+                      ),
+                    ),
+                  ],
+                )
+              : null,
+          main: RefreshIndicator(
+            color: colors.primary,
+            backgroundColor: colors.surface,
+            onRefresh: reload,
+            child: CustomScrollView(
+              key: const PageStorageKey('plan-completion-scroll'),
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: _slivers(
+                refresh: refresh,
+                cache: cache,
+                report: report,
+                tree: tree,
+                available: available,
+                restoring: restoring,
+                hasContent: hasContent,
+                loading: loading,
+                statusOf: statusOf,
+                reload: reload,
+                split: split,
+                selectedRoot: selectedRoot,
+              ),
             ),
           ),
         ),
@@ -157,6 +200,8 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
     required bool loading,
     required PlanCourseStatusResolver statusOf,
     required Future<void> Function() reload,
+    required bool split,
+    required PlanCategoryNode? selectedRoot,
   }) {
     if (report != null) {
       if (!hasContent || tree == null) {
@@ -211,8 +256,14 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
           expandedKeys: _expanded,
           onToggle: _toggle,
           onCourseTap: _openCourse,
+          selectedRoot: selectedRoot,
+          onSelectRoot: split
+              ? (node) => setState(() => _selectedRoot = node.key)
+              : null,
         ),
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
+        SliverToBoxAdapter(
+          child: SizedBox(height: 32 + MediaQuery.paddingOf(context).bottom),
+        ),
       ];
     }
     if (!available) {
@@ -235,9 +286,14 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
     ];
   }
 
-  Widget _loadingSliver() => const SliverPadding(
-    padding: EdgeInsets.fromLTRB(16, 8, 16, 32),
-    sliver: SliverToBoxAdapter(child: PlanCompletionSkeleton()),
+  Widget _loadingSliver() => SliverPadding(
+    padding: EdgeInsets.fromLTRB(
+      16,
+      8,
+      16,
+      32 + MediaQuery.paddingOf(context).bottom,
+    ),
+    sliver: const SliverToBoxAdapter(child: PlanCompletionSkeleton()),
   );
 
   Widget _stateSliver(
@@ -248,7 +304,12 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
   }) => SliverFillRemaining(
     hasScrollBody: false,
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        18,
+        16,
+        32 + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Center(
         child: StatePanel(title, description, icon: icon, action: action),
       ),

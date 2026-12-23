@@ -3,7 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neuq_one/core/storage/settings.dart';
 import 'package:neuq_one/core/theme/app_theme.dart';
+import 'package:neuq_one/core/theme/theme_presets.dart';
 import 'package:neuq_one/features/profile/data/course_reminders.dart';
+import 'package:neuq_one/features/timetable/domain/timetable_appearance.dart';
+import 'package:neuq_one/features/timetable/presentation/timetable_appearance_dialog.dart';
 import 'package:neuq_one/features/timetable/presentation/timetable_settings_page.dart';
 
 final _status = ReminderStatus(
@@ -55,6 +58,14 @@ void main() {
     await tester.pumpWidget(_page(_TestSettings(), Brightness.dark));
     await tester.pumpAndSettle();
     expect(find.text('在课表中显示考试'), findsOneWidget);
+    await tester.tap(find.text('课表外观'));
+    await tester.pumpAndSettle();
+    final gridLines = find.widgetWithText(SwitchListTile, '显示网格辅助线');
+    await tester.ensureVisible(gridLines);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(gridLines).value, isTrue);
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('通知诊断'),
       200,
@@ -62,6 +73,51 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('发送测试通知'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('两个主题使用相同的课表外观弹窗布局', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    Future<List<Rect>> openDialog(AppThemePreset preset) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: preset.build(Brightness.light),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showTimetableAppearanceDialog(
+                  context,
+                  TimetableAppearance.defaults,
+                ),
+                child: const Text('打开课表外观'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开课表外观'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      final rects = [
+        for (final finder in [
+          find.text('课表外观'),
+          find.byType(Slider).first,
+          find.widgetWithText(SwitchListTile, '显示网格辅助线'),
+          find.text('保存'),
+        ])
+          tester.getRect(finder),
+      ];
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.pumpAndSettle();
+      return rects;
+    }
+
+    final normal = await openDialog(defaultThemePreset);
+    expect(await openDialog(liquidGlassPreset), normal);
     expect(tester.takeException(), isNull);
   });
 
@@ -211,7 +267,6 @@ class _TestSettings extends SettingsController {
   @override
   Future<void> setReminder(int value) async => _apply(
     AppSettings(
-      theme: current.theme,
       reminderMinutes: value,
       allowInexactReminders: current.allowInexactReminders,
       admissionYear: current.admissionYear,
@@ -223,7 +278,6 @@ class _TestSettings extends SettingsController {
   @override
   Future<void> setInexactReminders(bool value) async => _apply(
     AppSettings(
-      theme: current.theme,
       reminderMinutes: current.reminderMinutes,
       allowInexactReminders: value,
       admissionYear: current.admissionYear,
@@ -235,7 +289,6 @@ class _TestSettings extends SettingsController {
   @override
   Future<void> setShowExamsInTimetable(bool value) async => _apply(
     AppSettings(
-      theme: current.theme,
       reminderMinutes: current.reminderMinutes,
       allowInexactReminders: current.allowInexactReminders,
       admissionYear: current.admissionYear,
@@ -247,7 +300,6 @@ class _TestSettings extends SettingsController {
   @override
   Future<void> setExamConflictReminders(bool value) async => _apply(
     AppSettings(
-      theme: current.theme,
       reminderMinutes: current.reminderMinutes,
       allowInexactReminders: current.allowInexactReminders,
       admissionYear: current.admissionYear,

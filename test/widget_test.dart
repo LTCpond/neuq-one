@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -53,6 +54,7 @@ import 'package:neuq_one/features/services/presentation/campus_map_page.dart';
 import 'package:neuq_one/features/services/presentation/classrooms_page.dart';
 import 'package:neuq_one/features/services/presentation/employment_page.dart';
 import 'package:neuq_one/features/services/presentation/services_page.dart';
+import 'package:neuq_one/features/theme/presentation/theme_settings_page.dart';
 import 'package:neuq_one/features/timetable/data/local_timetable.dart';
 import 'package:neuq_one/features/timetable/domain/timetable.dart';
 import 'package:neuq_one/features/timetable/presentation/timetable_date.dart';
@@ -97,6 +99,296 @@ void main() {
     name: '测试学期',
     start: mondayOf(campusNow()).subtract(const Duration(days: 7)),
     weeks: 18,
+  );
+  final tabletDate = sampleTerm.dateFor(2, DateTime.monday);
+  final tabletSunday = sampleTerm.dateFor(2, DateTime.sunday);
+  _appTest(
+    'responsive navigation keeps the selected timetable date and academic tab',
+    (tester) async {
+      await _tab(tester, '我的');
+      expect(find.byType(NavigationBar), findsOneWidget);
+      tester.view.physicalSize = const Size(600, 920);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<NavigationRail>(find.byType(NavigationRail))
+            .selectedIndex,
+        3,
+      );
+      expect(find.byType(NavigationBar), findsNothing);
+      await _tab(tester, '课表');
+      expect(find.byKey(ValueKey(tabletSunday)), findsOneWidget);
+      await tester.tap(find.byKey(ValueKey(tabletSunday)));
+      await tester.pumpAndSettle();
+      expect(find.text('当日日程').hitTestable(), findsOneWidget);
+
+      tester.view.physicalSize = const Size(840, 1080);
+      await tester.pumpAndSettle();
+      final grid = find.byType(WeekTimetable);
+      expect(tester.widget<WeekTimetable>(grid).selectedDate, tabletSunday);
+      expect(
+        tester.getTopLeft(find.text('当日日程')).dx,
+        greaterThan(tester.getTopRight(grid).dx),
+      );
+      await tester.tap(find.text('周日选修课').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('course-details-sheet')),
+        findsOneWidget,
+      );
+      _router(tester).pop();
+      await tester.pumpAndSettle();
+
+      await _tab(tester, '学业');
+      await tester.tap(find.text('考试安排'));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1180, 740);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('添加考试'), findsOneWidget);
+      await tester.tap(find.byTooltip('添加考试'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      final dialog = tester.getRect(find.byType(Form));
+      expect(dialog.width, lessThan(550));
+      expect(dialog.center.dx, closeTo(590, 1));
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      await _tab(tester, '课表');
+      expect(tester.widget<WeekTimetable>(grid).week, 2);
+      expect(tester.widget<WeekTimetable>(grid).selectedDate, tabletSunday);
+      tester.view.physicalSize = const Size(599, 920);
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(NavigationRail), findsNothing);
+      expect(tester.widget<WeekTimetable>(grid).week, 2);
+      expect(tester.takeException(), isNull);
+    },
+    initialTimetable: Timetable(
+      [sampleTerm],
+      [
+        _sampleCourse(
+          'tablet-sunday',
+          '周日选修课',
+          sampleTerm,
+          DateTime.sunday,
+          1,
+          2,
+        ),
+      ],
+    ),
+    timetableClock: () => tabletDate,
+    beforeSettle: (tester) async {
+      tester.view.physicalSize = const Size(599, 920);
+    },
+  );
+
+  _appTest(
+    'expanded classroom filters update matrix results and survive resizing',
+    (tester) async {
+      _router(tester).push<void>('/services/classrooms');
+      await tester.pumpAndSettle();
+      final floor = _filterKey('floor-2');
+      expect(floor, findsOneWidget);
+      expect(_filterKey('button'), findsNothing);
+      expect(
+        tester.getCenter(floor).dx,
+        lessThan(tester.getCenter(find.byTooltip('表格视图')).dx),
+      );
+      await tester.tap(floor);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('表格视图'));
+      await tester.pumpAndSettle();
+      expect(find.text('101'), findsNothing);
+      expect(find.text('207'), findsOneWidget);
+
+      tester.view.physicalSize = const Size(620, 1000);
+      await tester.pumpAndSettle();
+      expect(find.text('207'), findsOneWidget);
+      expect(find.text('101'), findsNothing);
+      await tester.ensureVisible(find.text('重置筛选'));
+      await tester.tap(find.text('重置筛选'));
+      await tester.pumpAndSettle();
+      expect(find.text('101'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    classroomResponse: () =>
+        http.Response.bytes(utf8.encode(classroomWeekBody()), 200),
+    beforeSettle: (tester) async {
+      tester.view.physicalSize = const Size(1180, 820);
+    },
+  );
+
+  _appTest(
+    'expanded academic panes display grades, plan details and the selected exam',
+    (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await tester.pumpAndSettle();
+      await _tab(tester, '我的');
+      final account = find.text('学校身份已验证');
+      final preferences = find.text('偏好设置');
+      expect(
+        tester.getCenter(account).dx,
+        lessThan(tester.getCenter(preferences).dx),
+      );
+      await tester.tap(find.text('主题'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ThemeSettingsPage), findsOneWidget);
+      expect(find.text('NEUQ 默认'), findsOneWidget);
+      expect(find.text('液态玻璃'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('theme-preset-liquid-glass')));
+      await tester.pumpAndSettle();
+      expect(find.text('降低透明度'), findsNothing);
+      await tester.tap(find.text('深色'));
+      await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(find.byType(ThemeSettingsPage))).brightness,
+        Brightness.dark,
+      );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('液态玻璃 · 深色'), findsOneWidget);
+      expect(Theme.of(tester.element(preferences)).brightness, Brightness.dark);
+
+      await _tab(tester, '学业');
+      expect(find.text('课程性质'), findsOneWidget);
+      expect(
+        tester.getCenter(find.text('学业概览')).dx,
+        lessThan(tester.getCenter(find.text('课程成绩')).dx),
+      );
+      await tester.tap(find.text('培养方案'));
+      await tester.pumpAndSettle();
+      final progress = tester.getRect(
+        find.byKey(const ValueKey('plan-overview')),
+      );
+      final categories = tester.getRect(find.text('课程类别'));
+      expect(categories.left, progress.left);
+      expect(categories.top, greaterThan(progress.bottom));
+      final planCategory = find.text('通识类课程');
+      expect(planCategory, findsNWidgets(2));
+      expect(
+        tester.getTopLeft(planCategory.last).dx,
+        greaterThan(progress.right),
+      );
+      await tester.tap(find.text('计划外课程'));
+      await tester.pumpAndSettle();
+      expect(find.text('计划外示例课程'), findsOneWidget);
+
+      await tester.tap(find.text('考试安排'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('第二场测试考试'));
+      await tester.pumpAndSettle();
+      final selected = find.text('第二场测试考试');
+      expect(selected, findsNWidgets(2));
+      expect(
+        tester.getCenter(selected.last).dx,
+        greaterThan(tester.getCenter(selected.first).dx),
+      );
+      expect(tester.takeException(), isNull);
+    },
+    schoolGrades: SchoolGradeBook(
+      [sampleTerm],
+      [
+        Grade(
+          id: 'school:tablet-grade',
+          semesterId: sampleTerm.id,
+          name: '表格示例课程',
+          credit: 3,
+          score: 89,
+          kind: GradeKind.required,
+        ),
+      ],
+    ),
+    planCompletion: readNeuqPlanCompletion(
+      planCompletionHtml,
+      schoolSubjectForStudentCode(planFixtureStudent)!,
+    ),
+    initialExams: [
+      _testExam('tablet-exam-1', '第一场测试考试', tabletDate),
+      _testExam(
+        'tablet-exam-2',
+        '第二场测试考试',
+        tabletDate.add(const Duration(days: 1)),
+      ),
+    ],
+    timetableClock: () => tabletDate,
+    beforeSettle: (tester) async {
+      tester.view.physicalSize = const Size(1100, 800);
+    },
+  );
+
+  _appTest(
+    'tablet navigation centers its icons and services and profile show card grids',
+    (tester) async {
+      final rail = find.byType(NavigationRail);
+      final icons = find.descendant(of: rail, matching: find.byType(Image));
+      final railBounds = tester.getRect(rail);
+      final iconBounds = [
+        for (var index = 0; index < icons.evaluate().length; index++)
+          tester.getRect(icons.at(index)),
+      ];
+      expect(iconBounds, hasLength(4));
+      for (final icon in iconBounds) {
+        expect(icon.center.dx, closeTo(railBounds.center.dx, 1));
+      }
+      expect(
+        (iconBounds.first.top + iconBounds.last.bottom) / 2,
+        closeTo(railBounds.center.dy, 12),
+      );
+
+      Rect card(String title) => tester.getRect(
+        find.ancestor(of: find.text(title), matching: find.byType(Card)).first,
+      );
+      await _tab(tester, '服务');
+      final academic = card('教务系统');
+      final map = card('校园地图');
+      expect(academic.height, greaterThan(100));
+      expect(map.top, academic.top);
+      expect(map.left, greaterThan(academic.right));
+      expect(card('校园网').top, card('学校政策').top);
+      await tester.tap(find.text('校园地图'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CampusMapPage), findsOneWidget);
+      _router(tester).pop();
+      await tester.pumpAndSettle();
+
+      await _tab(tester, '我的');
+      final accountPane = find.byKey(
+        const PageStorageKey('profile-account-scroll'),
+      );
+      final accountCard = find.byKey(const ValueKey('profile-account-header'));
+      expect(
+        tester.getCenter(accountCard).dy,
+        closeTo(tester.getCenter(accountPane).dy, 1),
+      );
+      tester.view.physicalSize = const Size(1180, 260);
+      await tester.pumpAndSettle();
+      final accountTop = tester.getTopLeft(accountCard).dy;
+      expect(accountTop, closeTo(tester.getTopLeft(accountPane).dy, 1));
+      await tester.drag(accountPane, const Offset(0, -100));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(accountCard).dy, lessThan(accountTop));
+
+      for (final size in const [Size(1180, 960), Size(620, 1000)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final appearance = card('主题');
+        final timetable = card('课表设置');
+        expect(appearance.height, greaterThan(100));
+        expect(timetable.top, appearance.top);
+        expect(timetable.left, greaterThan(appearance.right));
+      }
+      await tester.tap(find.text('课表设置'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TimetableSettingsPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    beforeSettle: (tester) async =>
+        tester.view.physicalSize = const Size(1180, 960),
   );
   testWidgets('unconfigured SSO keeps the main pages behind the login gate', (
     tester,
@@ -594,6 +886,96 @@ void main() {
     initialTimetable: Timetable([sampleTerm], []),
   );
 
+  _appTest(
+    '课表外观保存后更新格子、裁去放不下的文字并隐藏网格线',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      await _tab(tester, '课表');
+      final course = find.byKey(const ValueKey('timetable-course-appearance'));
+      final period = find.byKey(const ValueKey('timetable-period-1'));
+      expect(tester.getSize(period).height, closeTo(62.4, .01));
+
+      Future<void> openAppearance() async {
+        await tester.tap(find.byTooltip('课表选项'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('课表设置').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('课表外观'));
+        await tester.pumpAndSettle();
+      }
+
+      await openAppearance();
+      final sliders = find.byType(Slider);
+      for (final (index, value) in [(0, 48.0), (1, 20.0), (2, 22.0)]) {
+        tester.widget<Slider>(sliders.at(index)).onChanged!(value);
+        await tester.pumpAndSettle();
+      }
+      for (final name in ['文字垂直居中', '文字水平居中', '显示网格辅助线']) {
+        final control = find.widgetWithText(SwitchListTile, name);
+        await tester.ensureVisible(control);
+        await tester.pumpAndSettle();
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      expect(tester.getSize(period).height, 48);
+      expect(tester.getSize(course).height, 44);
+      expect(
+        tester.widget<Material>(course).borderRadius,
+        BorderRadius.circular(20),
+      );
+      final title = find.descendant(of: course, matching: find.text('课'));
+      expect(tester.widget<Text>(title).textAlign, TextAlign.center);
+      expect(tester.widget<Text>(title).style?.fontSize, 22);
+      expect(
+        tester.getCenter(title).dy,
+        closeTo(tester.getCenter(course).dy, .01),
+      );
+      expect(
+        find.descendant(of: course, matching: find.text('测试教室')),
+        findsNothing,
+      );
+      final rail =
+          tester.widget<Container>(period).decoration! as BoxDecoration;
+      expect(rail.border!.top.color, Colors.transparent);
+      final day = find
+          .ancestor(of: course, matching: find.byType(AnimatedContainer))
+          .first;
+      final column =
+          tester.widget<AnimatedContainer>(day).decoration! as BoxDecoration;
+      expect((column.border! as Border).left.color, Colors.transparent);
+
+      await openAppearance();
+      expect(tester.widget<Slider>(sliders.first).value, 48);
+      expect(tester.widget<Slider>(sliders.last).value, 22);
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, '显示网格辅助线'),
+            )
+            .value,
+        isFalse,
+      );
+      await tester.tap(find.widgetWithText(TextButton, '恢复默认'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(period).height, closeTo(62.4, .01));
+      expect(tester.takeException(), isNull);
+    },
+    initialTimetable: Timetable(
+      [sampleTerm],
+      [_sampleCourse('appearance', '课', sampleTerm, 1, 1, 1, room: '测试教室')],
+    ),
+  );
+
   for (final restoreSavedSession in [true, false]) {
     late Completer<SchoolSession?> restoration;
     _appTest(
@@ -668,6 +1050,33 @@ void main() {
       expect(find.text('3.6721'), findsOneWidget);
       expect(find.text('3.6502'), findsOneWidget);
       expect(find.text('4.0000'), findsNothing);
+      expect(find.text('90'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+      tester.view.physicalSize = const Size(320, 900);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+
+      final average = tester.getTopLeft(find.text('平均分'));
+      final gpa = tester.getTopLeft(find.text('学期 GPA'));
+      expect(gpa.dx, closeTo(average.dx, 4));
+      expect(gpa.dy, greaterThan(average.dy));
+      for (final label in [
+        '学期 GPA',
+        '3.6721',
+        '累计 GPA',
+        '3.6502',
+        '通过 / 登记学分',
+        '3 / 3',
+      ]) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text(label),
+        );
+        expect(paragraph.maxLines, 1, reason: label);
+        expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+      }
+      expect(tester.takeException(), isNull);
     },
     schoolGrades: SchoolGradeBook(
       [
@@ -1384,10 +1793,19 @@ void main() {
 
       await _tab(tester, '我的');
       expect(find.text('学校身份已验证'), findsOneWidget);
-      await tester.tap(find.byTooltip('切换主题'));
+      await tester.tap(find.text('主题'));
       await tester.pumpAndSettle();
+      expect(find.byType(ThemeSettingsPage), findsOneWidget);
+      expect(find.text('NEUQ 默认'), findsOneWidget);
       await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(find.byType(ThemeSettingsPage))).brightness,
+        Brightness.dark,
+      );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('NEUQ 默认 · 深色'), findsOneWidget);
       expect(
         Theme.of(tester.element(find.text('我的').first)).brightness,
         Brightness.dark,
@@ -2223,7 +2641,7 @@ void main() {
 
   var classroomTime = DateTime.utc(2026, 11, 25, 15, 59, 59);
   _appTest(
-    'classroom table distinguishes free, occupied, and expired slots',
+    'classroom table distinguishes current, historical and missing records',
     (tester) async {
       await _tab(tester, '服务');
       await tester.tap(find.text('空教室'));
@@ -2238,13 +2656,19 @@ void main() {
         tester.getBottomLeft(blankLegend).dy,
         lessThan(tester.getTopLeft(find.byType(Table).first).dy),
       );
+      expect(find.text('历史列 · 仅供参考'), findsOneWidget);
+      expect(find.text('历史'), findsNWidgets(2));
       expect(find.textContaining('暂无有效数据'), findsNothing);
       final semantics = tester.ensureSemantics();
       try {
         await tester.pump();
         final free = find.bySemanticsLabel('101，第 1 节开始，空闲');
         final occupied = find.bySemanticsLabel('101，第 3 节开始，非空闲');
-        final expired = find.bySemanticsLabel('101，第 5 节开始，暂无有效数据');
+        final expired = find.bySemanticsLabel('101，第 5 节开始，历史记录，空闲');
+        final historicalOccupied = find.bySemanticsLabel(
+          '101，第 9 节开始，历史记录，非空闲',
+        );
+        final missing = find.bySemanticsLabel('101，第 7 节开始，暂无有效数据');
         Finder fill(Finder cell, Color color) => find.descendant(
           of: cell,
           matching: find.byWidgetPredicate(
@@ -2257,7 +2681,10 @@ void main() {
         expect(fill(free, const Color(0xFF2459E0)), findsOneWidget);
         expect(occupied, findsOneWidget);
         expect(fill(occupied, const Color(0xFF2459E0)), findsNothing);
-        expect(fill(expired, const Color(0xFFDCE1E9)), findsOneWidget);
+        expect(fill(expired, const Color(0xFF2459E0)), findsOneWidget);
+        expect(historicalOccupied, findsOneWidget);
+        expect(fill(historicalOccupied, const Color(0xFFDCE1E9)), findsNothing);
+        expect(fill(missing, const Color(0xFFDCE1E9)), findsOneWidget);
       } finally {
         semantics.dispose();
       }
@@ -2268,14 +2695,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('分时段查询'), findsOneWidget);
       final stale = find.textContaining('数据已过期，仅供参考');
-      await tester.scrollUntilVisible(stale, 150);
-      expect(stale, findsOneWidget);
+      await tester.scrollUntilVisible(stale.first, 150);
+      expect(stale, findsWidgets);
     },
     classroomResponse: () {
       final week = classroomWeekFixture();
-      fixturePeriods(week)['5-6'] = classroomSlotFixture([
+      final periods = fixturePeriods(week);
+      periods['5-6'] = classroomSlotFixture([
         '101',
       ], expiresAt: '2026-11-25T16:19:30+08:00');
+      periods['7-8'] = classroomSlotFixture(null, status: 'unavailable');
+      periods['9-10'] = classroomSlotFixture(['102'], status: 'stale');
+      fixtureDay(week)['complete'] = false;
       return http.Response.bytes(utf8.encode(jsonEncode(week)), 200);
     },
   );
@@ -2297,7 +2728,7 @@ void main() {
       expect(find.text('11月26日 · 星期四'), findsOneWidget);
       expect(find.text('101'), findsNothing);
       expect(find.text('301'), findsWidgets);
-      expect(find.text('更新失败，正在显示离线缓存'), findsOneWidget);
+      expect(find.text('更新失败，正在显示已有记录'), findsOneWidget);
       expect(midnightReads, 2);
 
       await tester.tap(find.byType(DropdownButton<DateTime>));
@@ -2335,8 +2766,16 @@ void main() {
       expiryTime = expiryTime.add(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
-      expect(tester.widget<Text>(room).style?.color, isNot(freshColor));
+      expect(tester.widget<Text>(room).style?.color, freshColor);
       expect(find.textContaining('数据已过期，仅供参考'), findsWidgets);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label == '101，历史记录，下一时段占用',
+        ),
+        findsOneWidget,
+      );
       final historicalEmpty = find.text('上次采集时未发现空教室');
       await tester.scrollUntilVisible(
         historicalEmpty,
@@ -2998,6 +3437,9 @@ void _appTest(
   void Function(SchoolDataSet)? onRefresh,
 }) {
   testWidgets(description, (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(590, 600);
+    addTearDown(tester.view.reset);
     final timetable = _TestTimetable();
     final prefs = preferences ?? _WidgetPreferences();
     if (guest) prefs.values[guestModePreferenceKey] = true;
@@ -3205,9 +3647,10 @@ Exam _testExam(String id, String name, DateTime date, {int start = 9}) => Exam(
 );
 
 Future<void> _tab(WidgetTester tester, String title) async {
-  await tester.tap(
-    find.descendant(of: find.byType(NavigationBar), matching: find.text(title)),
-  );
+  final navigation = find.byType(NavigationRail).evaluate().isEmpty
+      ? find.byType(NavigationBar)
+      : find.byType(NavigationRail);
+  await tester.tap(find.descendant(of: navigation, matching: find.text(title)));
   await tester.pumpAndSettle();
 }
 
@@ -3274,7 +3717,7 @@ Future<void> _selectTimetableWeek(WidgetTester tester, int week) async {
 }
 
 GoRouter _router(WidgetTester tester) =>
-    ProviderScope.containerOf(tester.element(find.byType(NavigationBar)))
+    ProviderScope.containerOf(tester.element(find.byType(NeuqOneApp)))
         .read(routerProvider);
 
 void _resume(WidgetTester tester) {
@@ -3401,6 +3844,10 @@ class _WidgetPreferences implements SharedPreferencesAsync {
   Future<String?> getString(String key) async => values[key] as String?;
 
   @override
+  Future<List<String>?> getStringList(String key) async =>
+      values[key] as List<String>?;
+
+  @override
   Future<void> setBool(String key, bool value) async {
     values[key] = value;
   }
@@ -3412,6 +3859,11 @@ class _WidgetPreferences implements SharedPreferencesAsync {
 
   @override
   Future<void> setString(String key, String value) async {
+    values[key] = value;
+  }
+
+  @override
+  Future<void> setStringList(String key, List<String> value) async {
     values[key] = value;
   }
 
@@ -3432,10 +3884,6 @@ class _TestSettings extends SettingsController {
   Future<void> setShowExamsInTimetable(bool value) async {
     state = AsyncData(AppSettings(showExamsInTimetable: value));
   }
-
-  @override
-  Future<void> setTheme(ThemeMode value) async =>
-      state = AsyncData(AppSettings(theme: value));
 }
 
 class _TestTimetable implements TimetableRepository {

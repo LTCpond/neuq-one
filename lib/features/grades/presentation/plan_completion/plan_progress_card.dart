@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/theme/app_motion.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/liquid_glass.dart';
 import '../../domain/plan_completion.dart';
 import 'plan_completion_model.dart';
 import 'plan_status.dart';
@@ -17,6 +19,9 @@ class PlanProgressCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
     final credits = report.credits;
     final completed = credits.completed;
     final required = credits.required;
@@ -40,88 +45,140 @@ class PlanProgressCard extends StatelessWidget {
       ),
     ];
 
+    final content = LayoutBuilder(
+      builder: (context, constraints) {
+        final ringSize = (constraints.maxWidth * 0.31)
+            .clamp(82.0, 108.0)
+            .toDouble();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: _OverviewSummary(
+                    completed: completed,
+                    required: required,
+                    glass: glass != null,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                _CreditRing(
+                  progress: ringProgress,
+                  percentLabel: percentLabel,
+                  size: ringSize,
+                  glass: glass != null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 15),
+            Divider(
+              height: 1,
+              thickness: 1,
+              color: glass != null
+                  ? colors.outlineVariant.withValues(alpha: .7)
+                  : Colors.white.withValues(alpha: .18),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var index = 0; index < metrics.length; index++)
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(left: index == 0 ? 0 : 12),
+                      child: _OverviewMetric(
+                        label: metrics[index].$1,
+                        value: metrics[index].$2,
+                        glass: glass != null,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+
+    if (glass != null) {
+      return LiquidGlassSurface(
+        key: const ValueKey('plan-overview'),
+        radius: 20,
+        level: 1,
+        padding: const EdgeInsets.all(16),
+        child: content,
+      );
+    }
+
+    final brand = CampusPalette.of(context).brand;
     return Container(
       key: const ValueKey('plan-overview'),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: campusBlue,
-        borderRadius: BorderRadius.circular(16),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(brand, const Color(0xFF4273F5), .2)!,
+            brand,
+            Color.lerp(brand, const Color(0xFF1538A6), .2)!,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(18),
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final ringSize = (constraints.maxWidth * 0.31)
-              .clamp(82.0, 108.0)
-              .toDouble();
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: _OverviewSummary(
-                      completed: completed,
-                      required: required,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  _CreditRing(
-                    progress: ringProgress,
-                    percentLabel: percentLabel,
-                    size: ringSize,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 15),
-              Divider(
-                height: 1,
-                thickness: 1,
-                color: Colors.white.withValues(alpha: .18),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var index = 0; index < metrics.length; index++)
-                    Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(left: index == 0 ? 0 : 12),
-                        child: _OverviewMetric(
-                          label: metrics[index].$1,
-                          value: metrics[index].$2,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          );
-        },
-      ),
+      child: content,
     );
   }
 }
 
 class _OverviewSummary extends StatelessWidget {
-  const _OverviewSummary({required this.completed, required this.required});
+  const _OverviewSummary({
+    required this.completed,
+    required this.required,
+    required this.glass,
+  });
 
   final double completed;
   final double required;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final hasPlan = required > 0;
+    final primaryInk = glass ? colors.onSurface : Colors.white;
+    final secondaryInk = glass
+        ? colors.onSurfaceVariant
+        : const Color(0xFFDCE7FF);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          '学业修读进度',
-          style: TextStyle(
-            color: Color(0xFFDCE7FF),
-            fontSize: 12.5,
-            fontWeight: FontWeight.w500,
-            height: 1.2,
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (glass) ...[
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: colors.primary,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              '学业修读进度',
+              style: TextStyle(
+                color: secondaryInk,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                height: 1.2,
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         FittedBox(
@@ -133,8 +190,8 @@ class _OverviewSummary extends StatelessWidget {
             children: [
               Text(
                 formatPlanCredits(completed),
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: primaryInk,
                   fontSize: 34,
                   fontWeight: FontWeight.w800,
                   height: 1,
@@ -144,8 +201,8 @@ class _OverviewSummary extends StatelessWidget {
               const SizedBox(width: 6),
               Text(
                 hasPlan ? '/ ${formatPlanCredits(required)} 学分' : '学分',
-                style: const TextStyle(
-                  color: Color(0xFFDCE7FF),
+                style: TextStyle(
+                  color: secondaryInk,
                   fontSize: 13.5,
                   fontWeight: FontWeight.w500,
                   height: 1.2,
@@ -156,9 +213,9 @@ class _OverviewSummary extends StatelessWidget {
         ),
         const SizedBox(height: 9),
         Text.rich(
-          _gapMessage(required, completed),
-          style: const TextStyle(
-            color: Color(0xFFDCE7FF),
+          _gapMessage(required, completed, highlight: primaryInk),
+          style: TextStyle(
+            color: secondaryInk,
             fontSize: 12,
             fontWeight: FontWeight.w400,
             height: 1.35,
@@ -169,7 +226,11 @@ class _OverviewSummary extends StatelessWidget {
   }
 }
 
-TextSpan _gapMessage(double required, double completed) {
+TextSpan _gapMessage(
+  double required,
+  double completed, {
+  required Color highlight,
+}) {
   if (required <= 0) {
     return const TextSpan(text: '计划总学分尚未提供');
   }
@@ -181,10 +242,7 @@ TextSpan _gapMessage(double required, double completed) {
         const TextSpan(text: '距离计划要求还差 '),
         TextSpan(
           text: '${formatPlanCredits(difference)} 学分',
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-          ),
+          style: TextStyle(color: highlight, fontWeight: FontWeight.w600),
         ),
       ],
     );
@@ -195,10 +253,7 @@ TextSpan _gapMessage(double required, double completed) {
         const TextSpan(text: '已超过计划要求 '),
         TextSpan(
           text: '${formatPlanCredits(-difference)} 学分',
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-          ),
+          style: TextStyle(color: highlight, fontWeight: FontWeight.w600),
         ),
       ],
     );
@@ -207,44 +262,52 @@ TextSpan _gapMessage(double required, double completed) {
 }
 
 class _OverviewMetric extends StatelessWidget {
-  const _OverviewMetric({required this.label, required this.value});
+  const _OverviewMetric({
+    required this.label,
+    required this.value,
+    required this.glass,
+  });
 
   final String label;
   final String value;
+  final bool glass;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: Color(0xFFDCE7FF),
-          fontSize: 10.5,
-          fontWeight: FontWeight.w400,
-          height: 1.2,
-        ),
-      ),
-      const SizedBox(height: 4),
-      FittedBox(
-        alignment: Alignment.centerLeft,
-        fit: BoxFit.scaleDown,
-        child: Text(
-          value,
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
           maxLines: 1,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 15.5,
-            fontWeight: FontWeight.w600,
-            height: 1.15,
-            fontFeatures: planTabularFigures,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: glass ? colors.onSurfaceVariant : const Color(0xFFDCE7FF),
+            fontSize: 10.5,
+            fontWeight: FontWeight.w500,
+            height: 1.2,
           ),
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 4),
+        FittedBox(
+          alignment: Alignment.centerLeft,
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value,
+            maxLines: 1,
+            style: TextStyle(
+              color: glass ? colors.onSurface : Colors.white,
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+              height: 1.15,
+              fontFeatures: planTabularFigures,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _CreditRing extends StatelessWidget {
@@ -252,14 +315,18 @@ class _CreditRing extends StatelessWidget {
     required this.progress,
     required this.percentLabel,
     required this.size,
+    required this.glass,
   });
 
   final double progress;
   final String? percentLabel;
   final double size;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final strokeWidth = (size * .09).clamp(6.0, 9.5).toDouble();
     return Semantics(
       container: true,
@@ -267,49 +334,61 @@ class _CreditRing extends StatelessWidget {
       child: ExcludeSemantics(
         child: SizedBox.square(
           dimension: size,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: _CreditRingPainter(
-                    progress: progress,
-                    strokeWidth: strokeWidth,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: progress),
+            duration: CampusMotion.duration(context, CampusMotion.dataDuration),
+            curve: CampusMotion.easeOutCurve,
+            builder: (context, animatedProgress, _) => Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: _CreditRingPainter(
+                      progress: animatedProgress,
+                      strokeWidth: strokeWidth,
+                      trackColor: glass
+                          ? colors.primary.withValues(alpha: dark ? .20 : .13)
+                          : Colors.white.withValues(alpha: .24),
+                      arcColor: glass ? colors.primary : Colors.white,
+                      arcSecondary: glass ? colors.secondary : null,
+                    ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: EdgeInsets.all(size * .16),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        percentLabel ?? '—',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 21,
-                          fontWeight: FontWeight.w700,
-                          height: 1,
-                          fontFeatures: planTabularFigures,
+                Padding(
+                  padding: EdgeInsets.all(size * .16),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          percentLabel ?? '—',
+                          style: TextStyle(
+                            color: glass ? colors.onSurface : Colors.white,
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            height: 1,
+                            fontFeatures: planTabularFigures,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      const Text(
-                        '暂计进度',
-                        style: TextStyle(
-                          color: Color(0xFFDCE7FF),
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w400,
-                          height: 1.1,
+                        const SizedBox(height: 3),
+                        Text(
+                          '暂计进度',
+                          style: TextStyle(
+                            color: glass
+                                ? colors.onSurfaceVariant
+                                : const Color(0xFFDCE7FF),
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w500,
+                            height: 1.1,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -318,10 +397,19 @@ class _CreditRing extends StatelessWidget {
 }
 
 class _CreditRingPainter extends CustomPainter {
-  const _CreditRingPainter({required this.progress, required this.strokeWidth});
+  const _CreditRingPainter({
+    required this.progress,
+    required this.strokeWidth,
+    required this.trackColor,
+    required this.arcColor,
+    this.arcSecondary,
+  });
 
   final double progress;
   final double strokeWidth;
+  final Color trackColor;
+  final Color arcColor;
+  final Color? arcSecondary;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -334,29 +422,36 @@ class _CreditRingPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
-        ..color = Colors.white.withValues(alpha: .24),
+        ..color = trackColor,
     );
     if (progress <= 0) return;
+    final rect = Rect.fromCircle(center: center, radius: radius);
     final arc = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
-      ..color = Colors.white;
+      ..color = arcColor;
+    if (arcSecondary case final secondary?) {
+      arc.shader = SweepGradient(
+        startAngle: -math.pi / 2,
+        endAngle: math.pi * 1.5,
+        colors: [arcColor, secondary, arcColor],
+        stops: const [0.0, 0.55, 1.0],
+        transform: const GradientRotation(-math.pi / 2),
+      ).createShader(rect);
+    }
     if (progress >= 1) {
       canvas.drawCircle(center, radius, arc);
       return;
     }
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      -math.pi / 2,
-      math.pi * 2 * progress,
-      false,
-      arc,
-    );
+    canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * progress, false, arc);
   }
 
   @override
   bool shouldRepaint(covariant _CreditRingPainter oldDelegate) =>
       oldDelegate.progress != progress ||
-      oldDelegate.strokeWidth != strokeWidth;
+      oldDelegate.strokeWidth != strokeWidth ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.arcColor != arcColor ||
+      oldDelegate.arcSecondary != arcSecondary;
 }

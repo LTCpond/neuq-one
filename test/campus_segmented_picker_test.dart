@@ -1,12 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neuq_one/core/theme/app_theme.dart';
+import 'package:neuq_one/core/theme/liquid_glass.dart';
 import 'package:neuq_one/core/widgets/campus_segmented_picker.dart';
 
 void main() {
   for (final brightness in Brightness.values) {
     testWidgets(
-      'segments share width and use the cobalt selection in $brightness',
+      'segments share width and slide the cobalt selection in $brightness',
       (tester) async {
         var selected = '成绩';
         await tester.pumpWidget(
@@ -41,17 +42,31 @@ void main() {
         expect(widths[0], closeTo(widths[1], .01));
         expect(widths[1], closeTo(widths[2], .01));
 
-        Ink inkFor(String label) => tester.widget<Ink>(
-          find.ancestor(of: find.text(label), matching: find.byType(Ink)).first,
+        final thumbFinder = find.byKey(
+          const ValueKey('campus-segmented-thumb'),
         );
-        Color? colorFor(String label) =>
-            (inkFor(label).decoration as BoxDecoration).color;
-
-        expect(colorFor('成绩'), campusBlue);
-        expect(colorFor('培养方案'), Colors.transparent);
-        expect(tester.widget<Text>(find.text('成绩')).style?.color, Colors.white);
+        final thumb = tester.widget<DecoratedBox>(thumbFinder);
+        expect((thumb.decoration as BoxDecoration).color, campusBlue);
         expect(
-          tester.widget<Text>(find.text('培养方案')).style?.color,
+          tester.getCenter(thumbFinder).dx,
+          closeTo(tester.getCenter(find.text('成绩')).dx, 1),
+        );
+
+        Color? textColorOf(String label) => tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: find.text(label),
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style
+            .color;
+
+        expect(textColorOf('成绩'), Colors.white);
+        expect(
+          textColorOf('培养方案'),
           Theme.of(tester.element(find.text('培养方案')))
               .colorScheme
               .onSurfaceVariant,
@@ -59,11 +74,71 @@ void main() {
 
         await tester.tap(find.text('考试安排'));
         await tester.pumpAndSettle();
-        expect(colorFor('考试安排'), campusBlue);
-        expect(colorFor('成绩'), Colors.transparent);
         expect(
-          tester.widget<Text>(find.text('考试安排')).style?.color,
-          Colors.white,
+          tester.getCenter(thumbFinder).dx,
+          closeTo(tester.getCenter(find.text('考试安排')).dx, 1),
+        );
+        expect(textColorOf('考试安排'), Colors.white);
+        expect(
+          textColorOf('成绩'),
+          Theme.of(tester.element(find.text('成绩')))
+              .colorScheme
+              .onSurfaceVariant,
+        );
+      },
+    );
+
+    testWidgets(
+      'segments render translucent glass track and lens in Liquid Glass $brightness',
+      (tester) async {
+        var selected = '成绩';
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: liquidGlassTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: Builder(
+                builder: (context) => glassEnvironment(context, child),
+              ),
+            ),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) => CampusSegmentedPicker<String>(
+                  values: const ['成绩', '培养方案', '考试安排'],
+                  selected: selected,
+                  labelOf: (value) => value,
+                  onChanged: (value) => setState(() => selected = value),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byType(LiquidGlassSlidingControl), findsOneWidget);
+        final thumbFinder = find.byKey(
+          const ValueKey('campus-segmented-thumb'),
+        );
+        expect(
+          tester.getCenter(thumbFinder).dx,
+          closeTo(tester.getCenter(find.text('成绩')).dx, 1),
+        );
+
+        await tester.tap(find.text('培养方案'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getCenter(thumbFinder).dx,
+          closeTo(tester.getCenter(find.text('培养方案')).dx, 1),
+        );
+
+        // Dragging horizontally scrubs selection across segments like iOS glass pills.
+        final start = tester.getCenter(find.text('培养方案'));
+        final end = tester.getCenter(find.text('考试安排'));
+        await tester.dragFrom(start, Offset(end.dx - start.dx, 0));
+        await tester.pumpAndSettle();
+        expect(selected, '考试安排');
+        expect(
+          tester.getCenter(thumbFinder).dx,
+          closeTo(tester.getCenter(find.text('考试安排')).dx, 1),
         );
       },
     );

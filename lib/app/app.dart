@@ -11,13 +11,14 @@ import '../core/database/school_data.dart';
 import '../core/diagnostics/diagnostics.dart';
 import '../core/network/campus_access/campus_access_providers.dart';
 import '../core/network/campus_access/webvpn_session_manager.dart';
-import '../core/storage/settings.dart';
-import '../core/theme/app_theme.dart';
 import '../features/desktop_widgets/data/desktop_widget_bridge.dart';
 import '../features/exams/data/exam_conflict_reminders.dart';
 import '../features/profile/data/course_reminders.dart';
 import '../features/profile/data/app_updates.dart';
+import '../features/theme/data/theme_preferences.dart';
 import '../features/timetable/data/schedule_providers.dart';
+import '../core/theme/liquid_glass.dart';
+import '../core/theme/theme_presets.dart';
 import 'router.dart';
 
 class NeuqOneApp extends ConsumerStatefulWidget {
@@ -232,9 +233,10 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
       );
       _booted = !(sessionLoading || guestLoading);
     }
-    final settings = ref.watch(settingsProvider).value;
+    final appearance =
+        ref.watch(themePreferencesProvider).value ?? const ThemePreferences();
     final developmentBuild = ref.watch(androidDebugBuildProvider);
-    final themeMode = settings?.theme ?? ThemeMode.system;
+    final theme = appearance.buildTheme;
     final title = developmentBuild ? 'NEUQ One Dev' : 'NEUQ One';
     if (!_booted) {
       // Wait for both the school session and the persisted guest choice before
@@ -246,9 +248,18 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
         locale: const Locale('zh', 'CN'),
         supportedLocales: const [Locale('zh', 'CN')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: appTheme(Brightness.light),
-        darkTheme: appTheme(Brightness.dark),
-        themeMode: themeMode,
+        theme: theme(Brightness.light),
+        darkTheme: theme(Brightness.dark),
+        highContrastTheme: appearance.preset == liquidGlassPreset
+            ? theme(Brightness.light, highContrast: true)
+            : null,
+        highContrastDarkTheme: appearance.preset == liquidGlassPreset
+            ? theme(Brightness.dark, highContrast: true)
+            : null,
+        themeMode: appearance.mode,
+        themeAnimationDuration: const Duration(milliseconds: 300),
+        themeAnimationCurve: Curves.easeInOutCubic,
+        builder: glassEnvironment,
         home: const Scaffold(
           body: Center(
             child: CircularProgressIndicator(semanticsLabel: '正在恢复登录状态'),
@@ -266,9 +277,18 @@ class _NeuqOneAppState extends ConsumerState<NeuqOneApp> {
       locale: const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: appTheme(Brightness.light),
-      darkTheme: appTheme(Brightness.dark),
-      themeMode: themeMode,
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
+      highContrastTheme: appearance.preset == liquidGlassPreset
+          ? theme(Brightness.light, highContrast: true)
+          : null,
+      highContrastDarkTheme: appearance.preset == liquidGlassPreset
+          ? theme(Brightness.dark, highContrast: true)
+          : null,
+      themeMode: appearance.mode,
+      themeAnimationDuration: const Duration(milliseconds: 300),
+      themeAnimationCurve: Curves.easeInOutCubic,
+      builder: glassEnvironment,
       routerConfig: ref.watch(routerProvider),
     );
   }

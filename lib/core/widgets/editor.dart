@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/liquid_glass.dart';
+
 Future<bool> confirmAction(
   BuildContext context,
   String title,
@@ -8,7 +10,8 @@ Future<bool> confirmAction(
 }) async =>
     await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      barrierColor: glassModalBarrierColor(context),
+      builder: (context) => LiquidGlassDialog(
         title: Text(title),
         content: Text(message),
         actions: [
@@ -70,7 +73,7 @@ class _RecordEditorState extends State<RecordEditor> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
-    child: AlertDialog(
+    child: LiquidGlassDialog(
       scrollable: true,
       title: Text(widget.title),
       content: SizedBox(

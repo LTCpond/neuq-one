@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/widgets/responsive.dart';
 import '../data/privacy_policy.dart';
 
 /// Opens the bundled privacy policy. The page is local and does not require a
@@ -28,28 +29,31 @@ class PrivacyPolicyPage extends StatelessWidget {
     );
     return Scaffold(
       appBar: AppBar(title: const Text('隐私政策')),
-      body: SelectionArea(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            4,
-            20,
-            28 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: [
-            Text(privacyPolicyTitle, style: theme.textTheme.headlineSmall),
-            const SizedBox(height: 10),
-            Text('更新日期：$privacyPolicyUpdatedAt', style: muted),
-            const SizedBox(height: 2),
-            Text('生效日期：$privacyPolicyEffectiveAt', style: muted),
-            const SizedBox(height: 20),
-            for (final paragraph in privacyPolicyIntro) ...[
-              Text(paragraph, style: body),
+      body: CampusContentWidth(
+        maxWidth: 720,
+        child: SelectionArea(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              4,
+              20,
+              28 + MediaQuery.paddingOf(context).bottom,
+            ),
+            children: [
+              Text(privacyPolicyTitle, style: theme.textTheme.headlineSmall),
               const SizedBox(height: 10),
+              Text('更新日期：$privacyPolicyUpdatedAt', style: muted),
+              const SizedBox(height: 2),
+              Text('生效日期：$privacyPolicyEffectiveAt', style: muted),
+              const SizedBox(height: 20),
+              for (final paragraph in privacyPolicyIntro) ...[
+                Text(paragraph, style: body),
+                const SizedBox(height: 10),
+              ],
+              for (final block in privacyPolicyBlocks)
+                _PolicyBlockView(block: block, body: body),
             ],
-            for (final block in privacyPolicyBlocks)
-              _PolicyBlockView(block: block, body: body),
-          ],
+          ),
         ),
       ),
     );

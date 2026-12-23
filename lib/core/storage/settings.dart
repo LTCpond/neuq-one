@@ -1,14 +1,14 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../network/campus_access/campus_resource.dart';
 
-final preferencesProvider = Provider((ref) => SharedPreferencesAsync());
+import 'preferences.dart';
+
+export 'preferences.dart';
 
 class AppSettings {
   const AppSettings({
-    this.theme = ThemeMode.system,
     this.reminderMinutes = 0,
     this.allowInexactReminders = false,
     this.admissionYear = 2025,
@@ -16,7 +16,6 @@ class AppSettings {
     this.examConflictReminders = true,
   });
 
-  final ThemeMode theme;
   final int reminderMinutes;
   final bool allowInexactReminders;
   final int admissionYear;
@@ -34,12 +33,7 @@ class SettingsController extends AsyncNotifier<AppSettings> {
   @override
   Future<AppSettings> build() async {
     final prefs = ref.watch(preferencesProvider);
-    final theme = await prefs.getString('theme');
     return AppSettings(
-      theme: ThemeMode.values.firstWhere(
-        (item) => item.name == theme,
-        orElse: () => ThemeMode.system,
-      ),
       reminderMinutes: await prefs.getInt('reminderMinutes') ?? 0,
       allowInexactReminders:
           await prefs.getBool('allowInexactReminders') ?? false,
@@ -50,8 +44,6 @@ class SettingsController extends AsyncNotifier<AppSettings> {
     );
   }
 
-  Future<void> setTheme(ThemeMode value) =>
-      _update(() => _prefs.setString('theme', value.name));
   Future<void> setReminder(int value) =>
       _update(() => _prefs.setInt('reminderMinutes', value));
   Future<void> setInexactReminders(bool value) =>

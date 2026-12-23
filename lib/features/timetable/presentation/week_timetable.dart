@@ -1,12 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/time/neuq_periods.dart';
+import '../../../core/widgets/responsive.dart';
 import '../domain/course_colors.dart';
 import '../domain/schedule.dart';
 import '../domain/schedule_grid.dart';
 import '../domain/timetable.dart';
+import '../domain/timetable_appearance.dart';
 import 'timetable_palette.dart';
 
 const _weekHeaderHeight = 54.0;
@@ -54,9 +58,16 @@ class WeekMenu extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                term == null ? '课表' : '第 $week 周',
-                style: theme.textTheme.headlineMedium,
+              AnimatedSwitcher(
+                duration: CampusMotion.duration(
+                  context,
+                  CampusMotion.fastDuration,
+                ),
+                child: Text(
+                  term == null ? '课表' : '第 $week 周',
+                  key: ValueKey(term == null ? -1 : week),
+                  style: theme.textTheme.headlineMedium,
+                ),
               ),
               if (term != null) ...[
                 const SizedBox(width: 8),
@@ -69,15 +80,19 @@ class WeekMenu extends StatelessWidget {
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(
-            start == null
-                ? shortDate(today)
-                : '${shortDate(start)} – ${shortDate(end!)}',
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 12,
-              color: muted,
-              fontWeight: FontWeight.w400,
+          child: AnimatedSwitcher(
+            duration: CampusMotion.duration(context, CampusMotion.fastDuration),
+            child: Text(
+              start == null
+                  ? shortDate(today)
+                  : '${shortDate(start)} – ${shortDate(end!)}',
+              key: ValueKey(('week-range', start ?? today)),
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 12,
+                color: muted,
+                fontWeight: FontWeight.w400,
+              ),
             ),
           ),
         ),
@@ -112,12 +127,16 @@ class WeekTimetable extends StatefulWidget {
     this.conflicts,
     this.now,
     this.onExam,
+    this.selectedDate,
+    this.appearance = TimetableAppearance.defaults,
   });
 
   final Semester semester;
   final int week;
   final DateTime today;
+  final DateTime? selectedDate;
   final Timetable timetable;
+  final TimetableAppearance appearance;
   final ValueChanged<int> onWeekChanged;
   final ValueChanged<Course> onCourse;
   final ValueChanged<DateTime> onDate;
@@ -266,106 +285,128 @@ class _WeekTimetableState extends State<WeekTimetable> {
           if (exam.supplement) (date: day.date, exam: exam),
     ];
     final now = widget.now ?? campusNow();
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-      clipBehavior: Clip.antiAlias,
-      child: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.3,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final rail = constraints.maxWidth < 340 ? 33.0 : 38.0;
-                final rowHeight =
-                    ((MediaQuery.sizeOf(context).height - 220) / 10).clamp(
-                      52.0,
-                      72.0,
-                    );
-                return Padding(
-                  padding: const EdgeInsets.only(right: 4, bottom: 4),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: rail,
-                        child: Column(
-                          children: [
-                            SizedBox(
-                              height: _weekHeaderHeight,
-                              child: Center(
-                                child: Text(
-                                  '$month月',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
+    final glass = theme.extension<GlassPalette>();
+    final appearance = widget.appearance;
+    final content = MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final rail = constraints.maxWidth < 340 ? 33.0 : 38.0;
+              final windowHeight = MediaQuery.sizeOf(context).height;
+              final adaptiveHeight = CampusWindow.of(context).hasRail
+                  ? ((windowHeight -
+                                MediaQuery.paddingOf(context).top -
+                                112 -
+                                _weekHeaderHeight) /
+                            neuqPeriods.length)
+                        .clamp(52.0, 76.0)
+                  : ((windowHeight - 220) / 10).clamp(52.0, 72.0);
+              final rowHeight =
+                  appearance.periodHeight?.toDouble() ?? adaptiveHeight;
+              return Padding(
+                padding: const EdgeInsets.only(right: 4, bottom: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: rail,
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            height: _weekHeaderHeight,
+                            child: Center(
+                              child: Text(
+                                '$month月',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: theme.colorScheme.onSurfaceVariant,
                                 ),
                               ),
                             ),
-                            for (final (index, period) in neuqPeriods.indexed)
-                              _PeriodNumber(
-                                period: index + 1,
-                                start: period.start,
-                                end: period.end,
-                                height: rowHeight,
-                              ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: SizedBox(
-                          height:
-                              _weekHeaderHeight +
-                              rowHeight * neuqPeriods.length,
-                          child: NotificationListener<ScrollEndNotification>(
-                            onNotification: _onScrollEnd,
-                            child: PageView.builder(
-                              controller: _controller,
-                              itemCount: semester.weeks,
-                              itemBuilder: (context, index) {
-                                final week = index + 1;
-                                return _WeekGrid(
-                                  start: semester.dateFor(
-                                    week,
-                                    DateTime.monday,
-                                  ),
-                                  today: widget.today,
-                                  now: now,
-                                  height: rowHeight,
-                                  days: _days(week),
-                                  onDate: widget.onDate,
-                                  onCourse: widget.onCourse,
-                                  onExam: widget.onExam,
-                                );
-                              },
+                          ),
+                          for (final (index, period) in neuqPeriods.indexed)
+                            _PeriodNumber(
+                              period: index + 1,
+                              start: period.start,
+                              end: period.end,
+                              height: rowHeight,
+                              showGridLines: appearance.showGridLines,
                             ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: SizedBox(
+                        height:
+                            _weekHeaderHeight + rowHeight * neuqPeriods.length,
+                        child: NotificationListener<ScrollEndNotification>(
+                          onNotification: _onScrollEnd,
+                          child: PageView.builder(
+                            controller: _controller,
+                            itemCount: semester.weeks,
+                            itemBuilder: (context, index) {
+                              final week = index + 1;
+                              return _WeekGrid(
+                                start: semester.dateFor(week, DateTime.monday),
+                                today: widget.today,
+                                selectedDate: widget.selectedDate,
+                                now: now,
+                                height: rowHeight,
+                                appearance: appearance,
+                                days: _days(week),
+                                onDate: widget.onDate,
+                                onCourse: widget.onCourse,
+                                onExam: widget.onExam,
+                              );
+                            },
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                );
-              },
-            ),
-            if (supplemental.isNotEmpty && widget.onExam != null) ...[
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-                child: Text('补充考试时段', style: theme.textTheme.labelLarge),
-              ),
-              for (final item in supplemental)
-                _SupplementExamTile(
-                  block: item.exam,
-                  date: item.date,
-                  now: now,
-                  onTap: () =>
-                      widget.onExam!(item.exam.group.events, item.date),
+                    ),
+                  ],
                 ),
-            ],
+              );
+            },
+          ),
+          if (supplemental.isNotEmpty && widget.onExam != null) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+              child: Text('补充考试时段', style: theme.textTheme.labelLarge),
+            ),
+            for (final item in supplemental)
+              _SupplementExamTile(
+                block: item.exam,
+                date: item.date,
+                now: now,
+                onTap: () => widget.onExam!(item.exam.group.events, item.date),
+              ),
           ],
+        ],
+      ),
+    );
+    if (glass != null) {
+      return LiquidGlassSurface(
+        radius: 18,
+        level: 1,
+        blur: 0,
+        elevated: false,
+        child: content,
+      );
+    }
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(15),
+        side: BorderSide(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: .6),
+          width: .75,
         ),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: content,
     );
   }
 }
@@ -449,8 +490,10 @@ class _WeekGrid extends StatelessWidget {
   const _WeekGrid({
     required this.start,
     required this.today,
+    required this.selectedDate,
     required this.now,
     required this.height,
+    required this.appearance,
     required this.days,
     required this.onDate,
     required this.onCourse,
@@ -459,8 +502,10 @@ class _WeekGrid extends StatelessWidget {
 
   final DateTime start;
   final DateTime today;
+  final DateTime? selectedDate;
   final DateTime now;
   final double height;
+  final TimetableAppearance appearance;
   final List<_WeekDay> days;
   final ValueChanged<DateTime> onDate;
   final ValueChanged<Course> onCourse;
@@ -480,7 +525,9 @@ class _WeekGrid extends StatelessWidget {
                   child: _DayColumn(
                     day: day,
                     current: todayInWeek && today.weekday == index + 1,
+                    selected: selectedDate == day.date,
                     height: height,
+                    appearance: appearance,
                     now: now,
                     onDate: onDate,
                     onCourse: onCourse,
@@ -516,12 +563,14 @@ class _PeriodNumber extends StatelessWidget {
     required this.start,
     required this.end,
     required this.height,
+    required this.showGridLines,
   });
 
   final int period;
   final int start;
   final int end;
   final double height;
+  final bool showGridLines;
 
   @override
   Widget build(BuildContext context) {
@@ -539,7 +588,9 @@ class _PeriodNumber extends StatelessWidget {
       key: ValueKey('timetable-period-$period'),
       width: double.infinity,
       height: height,
-      decoration: BoxDecoration(border: _rowBorder(colors, period - 1)),
+      decoration: BoxDecoration(
+        border: _rowBorder(colors, period - 1, showGridLines),
+      ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -564,7 +615,9 @@ class _DayColumn extends StatelessWidget {
   const _DayColumn({
     required this.day,
     required this.current,
+    required this.selected,
     required this.height,
+    required this.appearance,
     required this.now,
     required this.onDate,
     required this.onCourse,
@@ -575,7 +628,9 @@ class _DayColumn extends StatelessWidget {
   DateTime get date => day.date;
   final DateTime now;
   final bool current;
+  final bool selected;
   final double height;
+  final TimetableAppearance appearance;
   final ValueChanged<DateTime> onDate;
   final ValueChanged<Course> onCourse;
   final void Function(List<ScheduleEvent>, DateTime)? onExam;
@@ -584,20 +639,33 @@ class _DayColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final duration = CampusMotion.duration(context, CampusMotion.fastDuration);
     final examEvents = [for (final block in day.exams) ...block.group.events];
     final hasExams = examEvents.isNotEmpty;
     final examsFinished =
         hasExams && examEvents.every((event) => event.exam!.isFinishedAt(now));
-    return DecoratedBox(
+    final columnHighlight = selected
+        ? colors.primary.withValues(alpha: glass != null ? .16 : .14)
+        : current
+        ? (glass != null
+              ? colors.primary.withValues(alpha: glass.isDark ? .14 : .08)
+              : (theme.brightness == Brightness.dark
+                    ? const Color(0xFF202D45)
+                    : const Color(0xFFEEF2FF)))
+        : null;
+    return AnimatedContainer(
+      duration: duration,
+      curve: CampusMotion.easeOutCurve,
       decoration: BoxDecoration(
         border: Border(
-          left: BorderSide(color: colors.outlineVariant.withValues(alpha: .55)),
+          left: BorderSide(
+            color: appearance.showGridLines
+                ? colors.outlineVariant.withValues(alpha: .55)
+                : Colors.transparent,
+          ),
         ),
-        color: current
-            ? (theme.brightness == Brightness.dark
-                  ? const Color(0xFF202D45)
-                  : const Color(0xFFEEF2FF))
-            : null,
+        color: columnHighlight,
       ),
       child: Column(
         children: [
@@ -620,19 +688,44 @@ class _DayColumn extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Container(
-                    key: ValueKey('timetable-date-badge-$date'),
-                    alignment: Alignment.center,
-                    height: 22,
-                    width: 24,
-                    decoration: BoxDecoration(
-                      color: current ? campusBlue : null,
-                      borderRadius: BorderRadius.circular(8),
+                  TweenAnimationBuilder<Color?>(
+                    tween: ColorTween(
+                      begin: selected
+                          ? colors.primary
+                          : (current
+                                ? CampusPalette.of(context).brand
+                                : Colors.transparent),
+                      end: selected
+                          ? colors.primary
+                          : (current
+                                ? CampusPalette.of(context).brand
+                                : Colors.transparent),
+                    ),
+                    duration: duration,
+                    curve: CampusMotion.easeOutCurve,
+                    builder: (context, badgeColor, child) => Container(
+                      key: ValueKey('timetable-date-badge-$date'),
+                      alignment: Alignment.center,
+                      height: 22,
+                      width: 24,
+                      decoration: BoxDecoration(
+                        color: badgeColor == Colors.transparent
+                            ? null
+                            : badgeColor,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: child,
                     ),
                     child: Text(
                       '${date.day}',
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: current ? Colors.white : colors.onSurface,
+                        color: selected
+                            ? colors.onPrimary
+                            : (current
+                                  ? (glass != null
+                                        ? colors.onPrimary
+                                        : Colors.white)
+                                  : colors.onSurface),
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -679,7 +772,11 @@ class _DayColumn extends StatelessWidget {
                         Container(
                           height: height,
                           decoration: BoxDecoration(
-                            border: _rowBorder(colors, index),
+                            border: _rowBorder(
+                              colors,
+                              index,
+                              appearance.showGridLines,
+                            ),
                           ),
                         ),
                     ],
@@ -699,6 +796,7 @@ class _DayColumn extends StatelessWidget {
                         ),
                         child: _CourseBlock(
                           course: block.course,
+                          appearance: appearance,
                           fragment: block.fragment,
                           onTap: () => onCourse(block.course),
                         ),
@@ -819,9 +917,9 @@ class _ExamGridBlock extends StatelessWidget {
   }
 }
 
-Border _rowBorder(ColorScheme colors, int index) => Border(
+Border _rowBorder(ColorScheme colors, int index, bool showGridLines) => Border(
   top: BorderSide(
-    color: colors.outlineVariant,
+    color: showGridLines ? colors.outlineVariant : Colors.transparent,
     width: index == 0 || index == 4 || index == 8 ? 1.2 : .65,
   ),
 );
@@ -829,17 +927,22 @@ Border _rowBorder(ColorScheme colors, int index) => Border(
 class _CourseBlock extends StatelessWidget {
   const _CourseBlock({
     required this.course,
+    required this.appearance,
     required this.onTap,
     required this.fragment,
   });
 
   final Course course;
+  final TimetableAppearance appearance;
   final bool fragment;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final (surface, text) = courseBlockColorsOf(context, courseColorOf(course));
+    final glass = Theme.of(context).extension<GlassPalette>();
+    final radius = appearance.cornerRadius?.toDouble();
+    final fontSize = appearance.fontSize?.toDouble();
     final details = [
       course.name,
       course.time,
@@ -854,8 +957,11 @@ class _CourseBlock extends StatelessWidget {
       excludeSemantics: true,
       child: Material(
         key: ValueKey('timetable-course-${course.id}'),
-        color: surface,
-        borderRadius: BorderRadius.circular(7),
+        color: glass != null && !glass.opaque
+            ? surface.withValues(alpha: glass.isDark ? .78 : .76)
+            : surface,
+        borderRadius: glass == null ? BorderRadius.circular(radius ?? 7) : null,
+        shape: glass?.shape(radius ?? 8),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -865,37 +971,56 @@ class _CourseBlock extends StatelessWidget {
               final horizontalPadding = narrow
                   ? 2.0
                   : (size.maxWidth < 40 ? 3.0 : 4.0);
+              final centerVertically = appearance.centerVertically;
               final padding = EdgeInsets.fromLTRB(
                 horizontalPadding,
-                5,
+                centerVertically ? 4 : 5,
                 horizontalPadding,
-                3,
+                centerVertically ? 4 : 3,
               );
               final compact = narrow || size.maxHeight < 55;
               final phoneWidth = size.maxWidth < 48;
+              final wide =
+                  CampusWindow.of(context).hasRail && size.maxWidth >= 78;
               final detailStyle = TextStyle(
-                fontSize: compact ? 9 : (phoneWidth ? 9.5 : 10),
+                fontSize:
+                    fontSize ??
+                    (wide ? 11 : (compact ? 9 : (phoneWidth ? 9.5 : 10))),
                 height: 1.14,
                 fontWeight: FontWeight.w400,
                 color: text,
               );
               return Padding(
                 padding: padding,
-                child: _courseText(context, padding.deflateSize(size.biggest), [
-                  (
-                    course.name,
-                    detailStyle.copyWith(
-                      fontSize: compact ? 10 : (phoneWidth ? 11 : 12),
-                      fontWeight: FontWeight.w700,
+                child: _courseText(
+                  context,
+                  padding.deflateSize(size.biggest),
+                  [
+                    (
+                      course.name,
+                      detailStyle.copyWith(
+                        fontSize:
+                            fontSize ??
+                            (wide
+                                ? 14
+                                : (compact ? 10 : (phoneWidth ? 11 : 12))),
+                        fontWeight: FontWeight.w700,
+                      ),
+                      compact ? 2 : 4,
                     ),
-                    compact ? 2 : 4,
-                  ),
-                  if (fragment) ('部分重叠', detailStyle, 1),
-                  if (course.room.isNotEmpty)
-                    (_timetableRoom(course.room), detailStyle, compact ? 2 : 4),
-                  if (course.teacher.isNotEmpty)
-                    (course.teacher, detailStyle, compact ? 1 : 2),
-                ]),
+                    if (fragment) ('部分重叠', detailStyle, 1),
+                    if (course.room.isNotEmpty)
+                      (
+                        _timetableRoom(course.room),
+                        detailStyle,
+                        compact ? 2 : 4,
+                      ),
+                    if (course.teacher.isNotEmpty)
+                      (course.teacher, detailStyle, compact ? 1 : 2),
+                  ],
+                  centerVertically: centerVertically,
+                  centerHorizontally: appearance.centerHorizontally,
+                ),
               );
             },
           ),
@@ -915,8 +1040,10 @@ String _timetableRoom(String room) =>
 Widget _courseText(
   BuildContext context,
   Size size,
-  List<(String, TextStyle, int)> fields,
-) {
+  List<(String, TextStyle, int)> fields, {
+  bool centerVertically = false,
+  bool centerHorizontally = false,
+}) {
   if (size.width < 9) return const SizedBox.shrink();
   final defaults = DefaultTextStyle.of(context);
   final bold = MediaQuery.boldTextOf(context);
@@ -967,13 +1094,18 @@ Widget _courseText(
   painter.dispose();
 
   return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisAlignment: centerVertically
+        ? MainAxisAlignment.center
+        : MainAxisAlignment.start,
+    crossAxisAlignment: centerHorizontally
+        ? CrossAxisAlignment.stretch
+        : CrossAxisAlignment.start,
     children: [
       for (final (index, lines) in lineCounts.indexed)
         Text(
           fields[index].$1,
           style: fields[index].$2,
-          textAlign: TextAlign.start,
+          textAlign: centerHorizontally ? TextAlign.center : TextAlign.start,
           maxLines: lines,
           softWrap: true,
           overflow: TextOverflow.ellipsis,

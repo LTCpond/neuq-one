@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/theme/liquid_glass.dart';
+
 /// A static skeleton that follows the final page rhythm: dashboard, note,
 /// sync line, section heading, segmented filter and grouped categories.
 class PlanCompletionSkeleton extends StatelessWidget {
@@ -7,8 +9,10 @@ class PlanCompletionSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final block = colors.surfaceContainerHigh;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
+    final block = glass != null ? glass.fill(2) : colors.surfaceContainerHigh;
     return Semantics(
       container: true,
       label: '正在加载培养方案',
@@ -34,8 +38,8 @@ class PlanCompletionSkeleton extends StatelessWidget {
             const SizedBox(height: 14),
             Container(
               decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(16),
+                color: glass != null ? glass.fill(1) : colors.surface,
+                borderRadius: BorderRadius.circular(glass != null ? 20 : 16),
               ),
               clipBehavior: Clip.antiAlias,
               child: Column(

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/editor.dart';
+import '../../../core/widgets/responsive.dart';
 import '../../../core/widgets/screen.dart';
 import '../data/campus_mail.dart';
 import 'mail_compose_page.dart';
@@ -13,22 +14,33 @@ class MailMessagePage extends StatefulWidget {
     required this.repository,
     required this.preview,
     required this.folders,
+    required this.onRead,
+    required this.onStarred,
   });
 
   final CampusMailRepository repository;
   final MailPreview preview;
   final List<MailFolder> folders;
+  final VoidCallback onRead;
+  final ValueChanged<bool> onStarred;
 
   @override
   State<MailMessagePage> createState() => _MailMessagePageState();
 }
 
 class _MailMessagePageState extends State<MailMessagePage> {
-  late Future<MailDetails> _details = widget.repository.readMessage(id);
+  late Future<MailDetails> _details = _read();
   bool? _starred;
   bool _busy = false;
 
   MailMessageId get id => widget.preview.id;
+
+  Future<MailDetails> _read() async {
+    final onRead = widget.onRead;
+    final message = await widget.repository.readMessage(id);
+    onRead();
+    return message;
+  }
 
   Future<void> _act(Future<void> Function() action, {bool back = false}) async {
     if (_busy) return;
@@ -96,9 +108,7 @@ class _MailMessagePageState extends State<MailMessagePage> {
                       '请检查网络后重试。',
                       icon: Icons.error_outline,
                       action: OutlinedButton(
-                        onPressed: () => setState(
-                          () => _details = widget.repository.readMessage(id),
-                        ),
+                        onPressed: () => setState(() => _details = _read()),
                         child: const Text('重试'),
                       ),
                     ),
@@ -118,6 +128,13 @@ class _MailMessagePageState extends State<MailMessagePage> {
         .where((folder) => folder.trash && folder.id != id.folder)
         .firstOrNull;
     return AppBar(
+      leading: CampusWindow.of(context).hasRail
+          ? IconButton(
+              tooltip: '关闭邮件',
+              onPressed: () => Navigator.maybePop(context),
+              icon: const Icon(Icons.close_rounded),
+            )
+          : null,
       actions: [
         if (widget.folders.any((folder) => folder.id != id.folder))
           IconButton(
@@ -169,7 +186,9 @@ class _MailMessagePageState extends State<MailMessagePage> {
               onPressed: _busy
                   ? null
                   : () => _act(() async {
+                      final onStarred = widget.onStarred;
                       await widget.repository.setStarred(id, !starred);
+                      onStarred(!starred);
                       if (mounted) setState(() => _starred = !starred);
                     }),
             ),
@@ -239,6 +258,7 @@ class _MailMessagePageState extends State<MailMessagePage> {
 
   Widget _replyBar(MailDetails message) {
     final subject = message.preview.subject;
+    final tablet = CampusWindow.of(context).hasRail;
     return Material(
       color: Theme.of(context).colorScheme.surface,
       child: SafeArea(
@@ -260,6 +280,7 @@ class _MailMessagePageState extends State<MailMessagePage> {
                             ? subject
                             : 'Re: $subject',
                         inReplyTo: message.messageId,
+                        rootNavigator: tablet,
                       ),
                 icon: const Icon(Icons.reply_rounded),
                 label: const Text('回复'),
@@ -275,6 +296,7 @@ class _MailMessagePageState extends State<MailMessagePage> {
                           : 'Fwd: $subject',
                       body:
                           '\n\n转发邮件\n发件人 · ${message.preview.sender}\n主题 · $subject\n\n${message.body}',
+                      rootNavigator: tablet,
                     ),
               icon: const Icon(Icons.forward_outlined),
               label: const Text('转发'),
