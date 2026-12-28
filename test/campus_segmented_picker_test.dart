@@ -142,5 +142,69 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Liquid Glass spring flight and rubber-band overdrag settle cleanly in $brightness',
+      (tester) async {
+        var selected = '成绩';
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: liquidGlassTheme(brightness),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) => CampusSegmentedPicker<String>(
+                  values: const ['成绩', '培养方案', '考试安排'],
+                  selected: selected,
+                  labelOf: (value) => value,
+                  onChanged: (value) => setState(() => selected = value),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final thumbFinder = find.byKey(
+          const ValueKey('campus-segmented-thumb'),
+        );
+        final activeAccent = liquidGlassActiveAccent(
+          tester.element(find.text('成绩')),
+        );
+        Color? textColorOf(String label) => tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: find.text(label),
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style
+            .color;
+
+        // Initial selected segment is illuminated with the liquid active accent.
+        expect(textColorOf('成绩'), activeAccent);
+
+        // Tapping a distant segment flies via spring physics and settles cleanly.
+        await tester.tap(find.text('考试安排'));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pumpAndSettle();
+        expect(selected, '考试安排');
+        expect(textColorOf('考试安排'), activeAccent);
+        expect(
+          tester.getCenter(thumbFinder).dx,
+          closeTo(tester.getCenter(find.text('考试安排')).dx, 1),
+        );
+
+        // Overdragging past the right edge rebounds cleanly back to the last slot.
+        final endCenter = tester.getCenter(find.text('考试安排'));
+        await tester.dragFrom(endCenter, const Offset(120, 0));
+        await tester.pumpAndSettle();
+        expect(selected, '考试安排');
+        expect(
+          tester.getCenter(thumbFinder).dx,
+          closeTo(tester.getCenter(find.text('考试安排')).dx, 1),
+        );
+      },
+    );
   }
 }

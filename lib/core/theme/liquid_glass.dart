@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_motion.dart';
@@ -20,25 +23,31 @@ ThemeData liquidGlassTheme(Brightness brightness, {bool opaque = false}) =>
 /// on Impeller backends, falling back gracefully on Skia or headless tests.
 abstract final class LiquidGlassShader {
   static final ValueNotifier<ui.FragmentProgram?> program = ValueNotifier(null);
-  static bool _loading = false;
+  static Future<ui.FragmentProgram?>? _inFlight;
+
+  /// Preloads the liquid-glass shader, sharing a single in-flight Future across
+  /// concurrent callers so startup or first-mount never races.
+  static Future<ui.FragmentProgram?> precache() {
+    final loaded = program.value;
+    if (loaded != null) return Future<ui.FragmentProgram?>.value(loaded);
+    if (!ui.ImageFilter.isShaderFilterSupported) {
+      return Future<ui.FragmentProgram?>.value(null);
+    }
+    return _inFlight ??=
+        ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag').then(
+          (compiled) {
+            program.value = compiled;
+            return compiled;
+          },
+          onError: (_) {
+            _inFlight = null;
+            return null;
+          },
+        );
+  }
 
   static void ensureLoaded() {
-    if (_loading ||
-        program.value != null ||
-        !ui.ImageFilter.isShaderFilterSupported) {
-      return;
-    }
-    _loading = true;
-    unawaited(
-      ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag').then(
-        (loaded) {
-          program.value = loaded;
-        },
-        onError: (_) {
-          // Non-Impeller or test environments fall back to blur + saturate.
-        },
-      ),
-    );
+    unawaited(precache());
   }
 }
 
@@ -127,6 +136,9 @@ ui.ImageFilter glassBackdropFilter({
   double zoom = 0.0,
   Rect? rectPx,
   bool isDark = false,
+  bool lensMode = false,
+  double press = 0.0,
+  double dpr = 1.0,
 }) {
   final loaded = LiquidGlassShader.program.value;
   if (loaded != null &&
@@ -145,7 +157,10 @@ ui.ImageFilter glassBackdropFilter({
       ..setFloat(9, rectPx?.left ?? 0)
       ..setFloat(10, rectPx?.top ?? 0)
       ..setFloat(11, rectPx?.width ?? 0)
-      ..setFloat(12, rectPx?.height ?? 0);
+      ..setFloat(12, rectPx?.height ?? 0)
+      ..setFloat(13, lensMode ? 1.0 : 0.0)
+      ..setFloat(14, press.clamp(0.0, 1.0))
+      ..setFloat(15, dpr.clamp(1.0, 6.0));
     return ui.ImageFilter.shader(shader, filterQuality: FilterQuality.medium);
   }
 
@@ -1028,11 +1043,11 @@ class LiquidGlassSurface extends StatelessWidget {
   }
 }
 
-/// Custom backdrop filter render box that computes this widget's exact global
-/// physical screen rect (`u_rect`) every paint pass so `shaders/liquid_glass.frag`
-/// always anchors refraction and magnification strictly to THIS widget's bounds
-/// instead of the full screen backdrop bounds.
-class _LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
+/// Custom backdrop filter host that tracks screen metrics changes (rotations,
+/// foldables, keyboard resize) and ancestor transform changes (route slides,
+/// scrolling inside a RepaintBoundary) so `shaders/liquid_glass.frag` always
+/// anchors refraction strictly to THIS widget's live physical bounds.
+class _LiquidGlassBackdrop extends StatefulWidget {
   const _LiquidGlassBackdrop({
     required this.blur,
     required this.saturation,
@@ -1042,6 +1057,92 @@ class _LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
     required this.zoom,
     required this.dpr,
     required this.isDark,
+    this.lensMode = false,
+    this.press = 0,
+    this.program,
+    this.trackingPhase = 0,
+    required this.child,
+  });
+
+  final double blur;
+  final double saturation;
+  final double radius;
+  final double refract;
+  final double chroma;
+  final double zoom;
+  final double dpr;
+  final bool isDark;
+  final bool lensMode;
+  final double press;
+  final ui.FragmentProgram? program;
+  final double trackingPhase;
+  final Widget child;
+
+  @override
+  State<_LiquidGlassBackdrop> createState() => _LiquidGlassBackdropState();
+}
+
+class _LiquidGlassBackdropState extends State<_LiquidGlassBackdrop>
+    with WidgetsBindingObserver {
+  Timer? _metricsSettleTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _markDirty() {
+    if (!mounted) return;
+    context.findRenderObject()?.markNeedsPaint();
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void didChangeMetrics() {
+    _markDirty();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _markDirty());
+    _metricsSettleTimer?.cancel();
+    _metricsSettleTimer = Timer(const Duration(milliseconds: 160), _markDirty);
+  }
+
+  @override
+  void dispose() {
+    _metricsSettleTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _LiquidGlassBackdropRenderWidget(
+    blur: widget.blur,
+    saturation: widget.saturation,
+    radius: widget.radius,
+    refract: widget.refract,
+    chroma: widget.chroma,
+    zoom: widget.zoom,
+    dpr: widget.dpr,
+    isDark: widget.isDark,
+    lensMode: widget.lensMode,
+    press: widget.press,
+    program: widget.program,
+    trackingPhase: widget.trackingPhase,
+    child: widget.child,
+  );
+}
+
+class _LiquidGlassBackdropRenderWidget extends SingleChildRenderObjectWidget {
+  const _LiquidGlassBackdropRenderWidget({
+    required this.blur,
+    required this.saturation,
+    required this.radius,
+    required this.refract,
+    required this.chroma,
+    required this.zoom,
+    required this.dpr,
+    required this.isDark,
+    required this.lensMode,
+    required this.press,
     this.program,
     this.trackingPhase = 0,
     required super.child,
@@ -1055,6 +1156,8 @@ class _LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
   final double zoom;
   final double dpr;
   final bool isDark;
+  final bool lensMode;
+  final double press;
   final ui.FragmentProgram? program;
   final double trackingPhase;
 
@@ -1069,6 +1172,8 @@ class _LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
         zoom,
         dpr,
         isDark,
+        lensMode,
+        press,
         program,
         trackingPhase,
       );
@@ -1087,6 +1192,8 @@ class _LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
       ..zoom = zoom
       ..dpr = dpr
       ..isDark = isDark
+      ..lensMode = lensMode
+      ..press = press
       ..program = program
       ..trackingPhase = trackingPhase;
   }
@@ -1102,6 +1209,8 @@ class _RenderLiquidGlassBackdrop extends RenderProxyBox {
     this._zoom,
     this._dpr,
     this._isDark,
+    this._lensMode,
+    this._press,
     this._program,
     this._trackingPhase,
   );
@@ -1162,6 +1271,20 @@ class _RenderLiquidGlassBackdrop extends RenderProxyBox {
     markNeedsPaint();
   }
 
+  bool _lensMode;
+  set lensMode(bool value) {
+    if (_lensMode == value) return;
+    _lensMode = value;
+    markNeedsPaint();
+  }
+
+  double _press;
+  set press(double value) {
+    if (_press == value) return;
+    _press = value;
+    markNeedsPaint();
+  }
+
   ui.FragmentProgram? _program;
   set program(ui.FragmentProgram? value) {
     if (_program == value) return;
@@ -1176,11 +1299,20 @@ class _RenderLiquidGlassBackdrop extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  @override
-  BackdropFilterLayer? get layer => super.layer as BackdropFilterLayer?;
+  final LayerHandle<_GlassTransformTrackingLayer> _trackerHandle =
+      LayerHandle<_GlassTransformTrackingLayer>();
+  final LayerHandle<BackdropFilterLayer> _filterHandle =
+      LayerHandle<BackdropFilterLayer>();
+  bool _repaintScheduled = false;
 
   @override
   bool get alwaysNeedsCompositing => child != null;
+
+  Size get _rootScreenSize => switch (owner?.rootNode) {
+    final RenderView rv => rv.size,
+    final RenderBox rb => rb.size,
+    _ => Size.zero,
+  };
 
   /// When nested inside a parent BackdropFilter (e.g. the sliding lens inside
   /// the floating bottom navigation dock), Impeller executes this shader in the
@@ -1196,10 +1328,28 @@ class _RenderLiquidGlassBackdrop extends RenderProxyBox {
     return null;
   }
 
+  void _scheduleTransformRepaint() {
+    if (_repaintScheduled || !attached) return;
+    _repaintScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _repaintScheduled = false;
+      if (attached) markNeedsPaint();
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void dispose() {
+    _trackerHandle.layer = null;
+    _filterHandle.layer = null;
+    super.dispose();
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     if (child == null) {
-      layer = null;
+      _trackerHandle.layer = null;
+      _filterHandle.layer = null;
       return;
     }
     assert(needsCompositing);
@@ -1217,21 +1367,62 @@ class _RenderLiquidGlassBackdrop extends RenderProxyBox {
         localRect.right * _dpr,
         localRect.bottom * _dpr,
       );
+
+      final tracker = (_trackerHandle.layer ??= _GlassTransformTrackingLayer())
+        ..renderObject = this
+        ..lastTransform = transform
+        ..lastScreenSize = _rootScreenSize
+        ..onTransformChanged = _scheduleTransformRepaint;
+      context.pushLayer(tracker, (_, _) {}, offset);
+    } else {
+      _trackerHandle.layer = null;
     }
-    layer ??= BackdropFilterLayer();
-    layer!.filter = glassBackdropFilter(
-      blur: _blur,
-      saturation: _saturation,
-      radiusPx: _radius * _dpr,
-      refractPx: _refract * _dpr,
-      chromaPx: _chroma * _dpr,
-      blurPx: _blur * _dpr,
-      zoom: _zoom,
-      rectPx: rectPx,
-      isDark: _isDark,
-    );
-    layer!.blendMode = BlendMode.srcOver;
-    context.pushLayer(layer!, super.paint, offset);
+
+    final filterLayer = (_filterHandle.layer ??= BackdropFilterLayer())
+      ..filter = glassBackdropFilter(
+        blur: _blur,
+        saturation: _saturation,
+        radiusPx: _radius * _dpr,
+        refractPx: _refract * _dpr,
+        chromaPx: _chroma * _dpr,
+        blurPx: _blur * _dpr,
+        zoom: _zoom,
+        rectPx: rectPx,
+        isDark: _isDark,
+        lensMode: _lensMode,
+        press: _press,
+        dpr: _dpr,
+      )
+      ..blendMode = BlendMode.srcOver;
+    context.pushLayer(filterLayer, super.paint, offset);
+  }
+}
+
+/// Tracks ancestor transform and root screen size changes across composited
+/// frames (e.g. route slide transitions or RepaintBoundary scrolling) so the
+/// refraction shader's `u_rect` never lags behind the visual widget bounds.
+class _GlassTransformTrackingLayer extends OffsetLayer {
+  _RenderLiquidGlassBackdrop? renderObject;
+  VoidCallback? onTransformChanged;
+  Matrix4? lastTransform;
+  Size? lastScreenSize;
+
+  @override
+  bool get alwaysNeedsAddToScene => true;
+
+  @override
+  void addToScene(ui.SceneBuilder builder) {
+    super.addToScene(builder);
+    final ro = renderObject;
+    if (ro == null || !ro.attached) return;
+    final current = ro.getTransformTo(ro._findBackdropAncestor());
+    final screen = ro._rootScreenSize;
+    if (!MatrixUtils.matrixEquals(current, lastTransform) ||
+        screen != lastScreenSize) {
+      lastTransform = current;
+      lastScreenSize = screen;
+      onTransformChanged?.call();
+    }
   }
 }
 
@@ -1659,28 +1850,238 @@ class _Glow extends CustomPainter {
   bool shouldRepaint(_Glow old) => old.palette != palette;
 }
 
+/// Coordinates elastic follow offset and interactive radial spotlight between
+/// [GlassToolbarSurface] and the nested [LiquidGlassSlidingControl].
+class _GlassDockMotionController extends ChangeNotifier {
+  double panelOffset = 0.0;
+  double pressProgress = 0.0;
+  double spotlightFraction = 0.5;
+
+  void update({
+    required double panelOffset,
+    required double pressProgress,
+    required double spotlightFraction,
+  }) {
+    if ((this.panelOffset - panelOffset).abs() < 0.01 &&
+        (this.pressProgress - pressProgress).abs() < 0.002 &&
+        (this.spotlightFraction - spotlightFraction).abs() < 0.002) {
+      return;
+    }
+    this.panelOffset = panelOffset;
+    this.pressProgress = pressProgress;
+    this.spotlightFraction = spotlightFraction;
+    notifyListeners();
+  }
+
+  void resetSilently() {
+    panelOffset = 0.0;
+    pressProgress = 0.0;
+    spotlightFraction = 0.5;
+  }
+}
+
+class _GlassDockMotionScope extends InheritedWidget {
+  const _GlassDockMotionScope({required this.controller, required super.child});
+
+  final _GlassDockMotionController controller;
+
+  static _GlassDockMotionController? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_GlassDockMotionScope>()
+      ?.controller;
+
+  @override
+  bool updateShouldNotify(_GlassDockMotionScope oldWidget) =>
+      oldWidget.controller != controller;
+}
+
+/// Additive radial spotlight that tracks the sliding liquid droplet across a
+/// glass dock or segmented track.
+class _GlassSpotlightPainter extends CustomPainter {
+  const _GlassSpotlightPainter({
+    required this.centerFraction,
+    required this.progress,
+    required this.isDark,
+  });
+
+  final double centerFraction;
+  final double progress;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0.005 || size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final center = Offset(
+      (size.width * centerFraction).clamp(0.0, size.width),
+      size.height * 0.5,
+    );
+    final baseAlpha = (isDark ? 0.045 : 0.06) * progress;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..blendMode = BlendMode.plus
+        ..color = Colors.white.withValues(alpha: baseAlpha),
+    );
+    final peak = (isDark ? 0.14 : 0.18) * progress;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = ui.Gradient.radial(
+          center,
+          size.shortestSide * 1.55,
+          [
+            Colors.white.withValues(alpha: peak),
+            Colors.white.withValues(alpha: peak * 0.5),
+            Colors.white.withValues(alpha: 0.0),
+          ],
+          const [0.0, 0.45, 1.0],
+        ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GlassSpotlightPainter oldDelegate) =>
+      oldDelegate.centerFraction != centerFraction ||
+      oldDelegate.progress != progress ||
+      oldDelegate.isDark != isDark;
+}
+
+/// Live continuous state of an enclosing [LiquidGlassSlidingControl] so tab
+/// icons and segment labels can smoothly illuminate and swell as the water
+/// droplet glides over them (without duplicating widgets or breaking semantics).
+class _SlotMotionNotifier extends ChangeNotifier {
+  double slot = 0.0;
+  double press = 0.0;
+
+  void update(double nextSlot, double nextPress) {
+    if (slot == nextSlot && press == nextPress) return;
+    slot = nextSlot;
+    press = nextPress;
+    notifyListeners();
+  }
+}
+
+class _LiquidGlassSlotInherited extends InheritedNotifier<_SlotMotionNotifier> {
+  const _LiquidGlassSlotInherited({
+    required super.notifier,
+    required super.child,
+  });
+}
+
+/// Provides live continuous droplet overlap state from an enclosing
+/// [LiquidGlassSlidingControl] so tab icons and segment labels can smoothly
+/// illuminate and swell as the water droplet glides over them.
+abstract final class LiquidGlassSlotScope {
+  /// Returns how closely the sliding droplet overlaps [itemIndex] (`0.0..1.0`)
+  /// and the droplet's active press/glide bloom (`0.0..1.0`), or `null` when
+  /// not inside a [LiquidGlassSlidingControl].
+  static ({double proximity, double press})? stateOf(
+    BuildContext context,
+    int itemIndex,
+  ) {
+    final notifier = context
+        .dependOnInheritedWidgetOfExactType<_LiquidGlassSlotInherited>()
+        ?.notifier;
+    if (notifier == null) return null;
+    final proximity = (1.0 - (notifier.slot - itemIndex).abs()).clamp(0.0, 1.0);
+    return (proximity: proximity, press: notifier.press.clamp(0.0, 1.0));
+  }
+}
+
+/// Computes the high-contrast liquid-glass active accent color for icons and
+/// segment labels illuminated by the sliding crystal droplet.
+Color liquidGlassActiveAccent(BuildContext context) {
+  final theme = Theme.of(context);
+  final colors = theme.colorScheme;
+  final dark = theme.brightness == Brightness.dark;
+  return Color.lerp(colors.onSurface, colors.primary, dark ? .88 : .74)!;
+}
+
 /// iOS-style cutout floating crystal capsule dock under Liquid Glass;
 /// transparent passthrough under the default NEUQ theme.
-class GlassToolbarSurface extends StatelessWidget {
+class GlassToolbarSurface extends StatefulWidget {
   const GlassToolbarSurface({super.key, required this.child});
   final Widget child;
 
   @override
+  State<GlassToolbarSurface> createState() => _GlassToolbarSurfaceState();
+}
+
+class _GlassToolbarSurfaceState extends State<GlassToolbarSurface> {
+  final _dockMotion = _GlassDockMotionController();
+
+  @override
+  void dispose() {
+    _dockMotion.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final glass = Theme.of(context).extension<GlassPalette>();
-    if (glass == null) return child;
+    if (glass == null) return widget.child;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(18, 0, 18, math.max(bottomInset, 12.0)),
-      child: MediaQuery.removePadding(
-        context: context,
-        removeBottom: true,
-        child: LiquidGlassSurface(
-          key: const ValueKey('liquid-glass-floating-dock'),
-          layer: GlassLayer.floatingBar,
-          radius: 32,
-          elevated: true,
-          child: child,
+    final disableMotion = CampusMotion.disabled(context);
+
+    return _GlassDockMotionScope(
+      controller: _dockMotion,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(18, 0, 18, math.max(bottomInset, 12.0)),
+        child: MediaQuery.removePadding(
+          context: context,
+          removeBottom: true,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              return AnimatedBuilder(
+                animation: _dockMotion,
+                child: widget.child,
+                builder: (context, child) {
+                  final press = disableMotion ? 0.0 : _dockMotion.pressProgress;
+                  final offsetX = disableMotion ? 0.0 : _dockMotion.panelOffset;
+                  final barScale = (!disableMotion && width > 0 && press > 0)
+                      ? 1.0 + (10.0 / width) * press
+                      : 1.0;
+
+                  // Keep the widget tree topology invariant across idle and
+                  // active frames so child NavigationBar/GestureRecognizers
+                  // are never unmounted mid-tap.
+                  return Transform.translate(
+                    offset: Offset(offsetX, 0),
+                    child: Transform.scale(
+                      scale: barScale,
+                      child: LiquidGlassSurface(
+                        key: const ValueKey('liquid-glass-floating-dock'),
+                        layer: GlassLayer.floatingBar,
+                        radius: 32,
+                        elevated: true,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: CustomPaint(
+                                  painter: (!glass.opaque && press > 0.005)
+                                      ? _GlassSpotlightPainter(
+                                          centerFraction:
+                                              _dockMotion.spotlightFraction,
+                                          progress: press,
+                                          isDark: glass.isDark,
+                                        )
+                                      : null,
+                                ),
+                              ),
+                            ),
+                            child!,
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1718,6 +2119,7 @@ class GlassRailSurface extends StatelessWidget {
           blurPx: GlassLayer.floatingBar.blur * dpr,
           saturation: GlassLayer.floatingBar.saturation,
           refractPx: 0,
+          dpr: dpr,
         ),
         child: decorated,
       ),
@@ -1725,11 +2127,80 @@ class GlassRailSurface extends StatelessWidget {
   }
 }
 
-/// Shared Lens / iOS 26 transparent slidable glass track & convex crystal lens
-/// used by the floating navigation bar, academic section switcher, plan filter
-/// bar, classroom building switcher and view toggles.
+/// Lightweight unbounded spring animation helper backed by Flutter's
+/// [SpringSimulation], settling deterministically within tight tolerances.
+class _SpringValue extends ChangeNotifier {
+  _SpringValue({
+    required TickerProvider vsync,
+    required this.spring,
+    required double initialValue,
+  }) : _target = initialValue,
+       _controller = AnimationController.unbounded(
+         vsync: vsync,
+         value: initialValue,
+       ) {
+    _controller.addListener(notifyListeners);
+    _controller.addStatusListener(_onStatus);
+  }
+
+  static const _tolerance = Tolerance(distance: 1e-3, velocity: 1e-3);
+
+  final SpringDescription spring;
+  final AnimationController _controller;
+  double _target;
+
+  double get value => _controller.value;
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _controller.value != _target) {
+      _controller.value = _target;
+    }
+  }
+
+  void snapTo(double target) {
+    _target = target;
+    _controller.stop();
+    if (_controller.value != target) {
+      _controller.value = target;
+    }
+  }
+
+  void animateTo(double target, {double? velocity}) {
+    _target = target;
+    final current = _controller.value;
+    final currentVel = velocity ?? _controller.velocity;
+    if ((current - target).abs() < _tolerance.distance &&
+        currentVel.abs() < _tolerance.velocity) {
+      snapTo(target);
+      return;
+    }
+    _controller.animateWith(
+      SpringSimulation(
+        spring,
+        current,
+        target,
+        currentVel,
+        tolerance: _tolerance,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatus);
+    _controller.removeListener(notifyListeners);
+    _controller.dispose();
+    super.dispose();
+  }
+}
+
+/// Shared transparent slidable glass track & convex crystal lens used by the
+/// floating navigation bar, academic section switcher, plan filter bar,
+/// classroom building switcher and view toggles.
 ///
-/// Supports both tap switching and horizontal finger drag scrubbing.
+/// Features multi-spring velocity jelly deformation, delayed arrival release,
+/// rubber-band edge overdrag, haptic slot ticks, interactive spotlight, and
+/// live proximity notification via [LiquidGlassSlotScope].
 class LiquidGlassSlidingControl extends StatefulWidget {
   const LiquidGlassSlidingControl({
     super.key,
@@ -1763,97 +2234,348 @@ class LiquidGlassSlidingControl extends StatefulWidget {
 
 class _LiquidGlassSlidingControlState extends State<LiquidGlassSlidingControl>
     with TickerProviderStateMixin {
-  late final AnimationController _glide = AnimationController(
-    vsync: this,
-    duration: GlassPalette.selectionDuration,
-    value: 1,
+  static final _slotSpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 850.0,
+    ratio: 0.92,
   );
-  late final AnimationController _lensBloom = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 150),
-    reverseDuration: const Duration(milliseconds: 220),
-    value: 0,
+  static final _velocitySpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 280.0,
+    ratio: 0.55,
+  );
+  static final _pressSpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 900.0,
+    ratio: 0.95,
+  );
+  static final _scaleXSpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 260.0,
+    ratio: 0.62,
+  );
+  static final _scaleYSpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 260.0,
+    ratio: 0.70,
+  );
+  static final _panelDragSpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 300.0,
+    ratio: 1.0,
   );
 
-  double _fromSlot = 0;
-  double _toSlot = 0;
-  double? _dragSlot;
+  late final _SpringValue _slotCtrl;
+  late final _SpringValue _velocityCtrl;
+  late final _SpringValue _pressCtrl;
+  late final _SpringValue _scaleXCtrl;
+  late final _SpringValue _scaleYCtrl;
+  late final _SpringValue _panelDragCtrl;
+  late final Listenable _physics;
+  final _slotNotifier = _SlotMotionNotifier();
+
+  _GlassDockMotionController? _dockMotion;
+  double _targetSlot = 0.0;
+  double _rawPanelDragPx = 0.0;
+  double _lastWidth = 0.0;
+  bool _isDragging = false;
+  bool _isPointerHeld = false;
+  bool _waitingArrivalToRelease = false;
+  int _lastHapticSlot = 0;
+  DateTime? _lastDragSampleTime;
+  double _lastDragSampleSlot = 0.0;
+
+  double get _pressedScaleX => widget.drawTrack ? 1.12 : 1.18;
+  double get _pressedScaleY => widget.drawTrack ? 1.07 : 1.12;
 
   @override
   void initState() {
     super.initState();
-    final initial = widget.index.clamp(0, math.max(0, widget.count - 1));
-    _fromSlot = initial.toDouble();
-    _toSlot = initial.toDouble();
-    _glide.addStatusListener((status) {
-      if (status == AnimationStatus.completed && _dragSlot == null) {
-        _lensBloom.reverse();
-      }
-    });
+    final initial = widget.index
+        .clamp(0, math.max(0, widget.count - 1))
+        .toDouble();
+    _targetSlot = initial;
+    _lastHapticSlot = initial.round();
+    _slotNotifier.slot = initial;
+
+    _slotCtrl = _SpringValue(
+      vsync: this,
+      spring: _slotSpring,
+      initialValue: initial,
+    );
+    _velocityCtrl = _SpringValue(
+      vsync: this,
+      spring: _velocitySpring,
+      initialValue: 0.0,
+    );
+    _pressCtrl = _SpringValue(
+      vsync: this,
+      spring: _pressSpring,
+      initialValue: 0.0,
+    );
+    _scaleXCtrl = _SpringValue(
+      vsync: this,
+      spring: _scaleXSpring,
+      initialValue: 1.0,
+    );
+    _scaleYCtrl = _SpringValue(
+      vsync: this,
+      spring: _scaleYSpring,
+      initialValue: 1.0,
+    );
+    _panelDragCtrl = _SpringValue(
+      vsync: this,
+      spring: _panelDragSpring,
+      initialValue: 0.0,
+    );
+
+    _physics = Listenable.merge([
+      _slotCtrl,
+      _velocityCtrl,
+      _pressCtrl,
+      _scaleXCtrl,
+      _scaleYCtrl,
+      _panelDragCtrl,
+    ]);
+    _physics.addListener(_onPhysicsTick);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dockMotion = _GlassDockMotionScope.maybeOf(context);
   }
 
   @override
   void didUpdateWidget(covariant LiquidGlassSlidingControl oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.index != oldWidget.index &&
-        _dragSlot == null &&
-        widget.index >= 0) {
-      final current = _currentSlot;
-      _fromSlot = current;
-      _toSlot = widget.index.toDouble();
+    if (widget.index != oldWidget.index && !_isDragging && widget.index >= 0) {
+      final target = widget.index
+          .clamp(0, math.max(0, widget.count - 1))
+          .toDouble();
+      _targetSlot = target;
+      _lastHapticSlot = widget.index;
       if (CampusMotion.disabled(context)) {
-        _glide.value = 1;
-        _lensBloom.value = 0;
+        _snapAll(target);
       } else {
-        _lensBloom.forward();
-        _glide.forward(from: 0);
+        final delta = target - _slotCtrl.value;
+        if (delta.abs() > 0.05) {
+          _engagePress();
+          _velocityCtrl.animateTo(delta.clamp(-2.8, 2.8) * 1.6);
+        }
+        _slotCtrl.animateTo(target);
+        _rawPanelDragPx = 0.0;
+        _panelDragCtrl.animateTo(0.0);
+        _scheduleReleaseOnArrival();
       }
     }
   }
 
-  double get _currentSlot {
-    if (_dragSlot != null) return _dragSlot!;
-    final t = CampusMotion.springCurve.transform(_glide.value);
-    return ui.lerpDouble(_fromSlot, _toSlot, t)!;
+  void _snapAll(double slot) {
+    _waitingArrivalToRelease = false;
+    _slotCtrl.snapTo(slot);
+    _velocityCtrl.snapTo(0.0);
+    _pressCtrl.snapTo(0.0);
+    _scaleXCtrl.snapTo(1.0);
+    _scaleYCtrl.snapTo(1.0);
+    _panelDragCtrl.snapTo(0.0);
+    _rawPanelDragPx = 0.0;
+    _syncExternalState();
   }
 
-  void _updateDrag(Offset localPosition, double width) {
-    if (widget.count <= 1 || width <= 0) return;
-    final slotWidth = width / widget.count;
-    final slot = ((localPosition.dx / slotWidth) - 0.5).clamp(
-      0.0,
-      (widget.count - 1).toDouble(),
-    );
-    setState(() => _dragSlot = slot);
-    if (!CampusMotion.disabled(context)) {
-      _lensBloom.forward();
+  void _engagePress() {
+    _waitingArrivalToRelease = false;
+    _pressCtrl.animateTo(1.0);
+    _scaleXCtrl.animateTo(_pressedScaleX);
+    _scaleYCtrl.animateTo(_pressedScaleY);
+  }
+
+  void _releasePress() {
+    _waitingArrivalToRelease = false;
+    _pressCtrl.animateTo(0.0);
+    _scaleXCtrl.animateTo(1.0);
+    _scaleYCtrl.animateTo(1.0);
+    _velocityCtrl.animateTo(0.0);
+  }
+
+  void _scheduleReleaseOnArrival() {
+    final span = math.max(1.0, (widget.count - 1).toDouble());
+    if ((_slotCtrl.value - _targetSlot).abs() <= span * 0.04) {
+      _releasePress();
+    } else {
+      _waitingArrivalToRelease = true;
     }
   }
 
-  void _endDrag() {
-    final slot = _dragSlot;
-    if (slot == null) return;
-    final target = slot.round().clamp(0, widget.count - 1);
-    setState(() {
-      _dragSlot = null;
-      _fromSlot = slot;
-      _toSlot = target.toDouble();
-    });
+  void _onPhysicsTick() {
+    if (_waitingArrivalToRelease && !_isPointerHeld && !_isDragging) {
+      final span = math.max(1.0, (widget.count - 1).toDouble());
+      if ((_slotCtrl.value - _targetSlot).abs() <= span * 0.04) {
+        _releasePress();
+      }
+    }
+    _syncExternalState();
+  }
+
+  void _syncExternalState() {
+    final slot = _slotCtrl.value;
+    final press = _pressCtrl.value.clamp(0.0, 1.0);
+    _slotNotifier.update(slot, press);
+
+    final dock = _dockMotion;
+    if (dock != null && widget.count > 0) {
+      final width = _lastWidth;
+      final dragFraction = width > 0
+          ? (_panelDragCtrl.value / width).clamp(-1.0, 1.0)
+          : 0.0;
+      final panelOffset =
+          4.0 *
+          dragFraction.sign *
+          Curves.easeOut.transform(dragFraction.abs());
+      final spotlightFraction = ((slot + 0.5) / widget.count).clamp(0.0, 1.0);
+      dock.update(
+        panelOffset: panelOffset,
+        pressProgress: press,
+        spotlightFraction: spotlightFraction,
+      );
+    }
+  }
+
+  double _localXToSlot(double localX, double width) {
+    if (widget.count <= 1 || width <= 0) return 0.0;
+    final slotWidth = width / widget.count;
+    final raw = (localX / slotWidth) - 0.5;
+    final maxSlot = (widget.count - 1).toDouble();
+    // Gentle rubber-band resistance beyond first/last slot.
+    if (raw < 0.0) {
+      return -math.min(0.24, (-raw) * 0.32);
+    }
+    if (raw > maxSlot) {
+      return maxSlot + math.min(0.24, (raw - maxSlot) * 0.32);
+    }
+    return raw;
+  }
+
+  void _handlePointerDown() {
+    if (!mounted) return;
+    _isPointerHeld = true;
+    if (!CampusMotion.disabled(context)) {
+      _engagePress();
+    }
+  }
+
+  void _handlePointerEnd() {
+    if (!mounted) return;
+    _isPointerHeld = false;
+    if (!_isDragging && !_waitingArrivalToRelease) {
+      if (CampusMotion.disabled(context)) {
+        _snapAll(_targetSlot);
+      } else {
+        _releasePress();
+      }
+    }
+  }
+
+  void _startDrag(Offset localPosition, double width) {
+    if (!mounted || widget.count <= 1 || width <= 0) return;
+    _isDragging = true;
+    _lastDragSampleTime = DateTime.now();
+    final slot = _localXToSlot(localPosition.dx, width);
+    _lastDragSampleSlot = slot;
+    _targetSlot = slot;
+    if (CampusMotion.disabled(context)) {
+      _slotCtrl.snapTo(slot.clamp(0.0, (widget.count - 1).toDouble()));
+      _syncExternalState();
+    } else {
+      _engagePress();
+      _slotCtrl.animateTo(slot);
+    }
+    _triggerSlotHaptic(slot);
+  }
+
+  void _updateDrag(DragUpdateDetails details, double width) {
+    if (!mounted || widget.count <= 1 || width <= 0) return;
+    _isDragging = true;
+    final nextSlot = _localXToSlot(details.localPosition.dx, width);
+    final now = DateTime.now();
+    final disabled = CampusMotion.disabled(context);
+    if (!disabled && _lastDragSampleTime != null) {
+      final dt = now.difference(_lastDragSampleTime!).inMicroseconds / 1e6;
+      if (dt > 0.002) {
+        final instVel =
+            ((nextSlot - _lastDragSampleSlot) / dt) /
+            math.max(1.0, (widget.count - 1).toDouble());
+        _velocityCtrl.animateTo(instVel.clamp(-7.5, 7.5));
+      }
+    }
+    _lastDragSampleTime = now;
+    _lastDragSampleSlot = nextSlot;
+    _targetSlot = nextSlot;
+
+    if (disabled) {
+      _slotCtrl.snapTo(nextSlot.clamp(0.0, (widget.count - 1).toDouble()));
+      _syncExternalState();
+    } else {
+      _slotCtrl.animateTo(nextSlot);
+      _rawPanelDragPx += details.delta.dx;
+      _panelDragCtrl.snapTo(_rawPanelDragPx);
+    }
+    _triggerSlotHaptic(nextSlot);
+  }
+
+  void _endDrag({double flingVelocityPxPerSec = 0.0, double width = 0.0}) {
+    if (!mounted || !_isDragging) return;
+    _isDragging = false;
+    _isPointerHeld = false;
+
+    var target = _targetSlot.round().clamp(0, widget.count - 1);
+    if (width > 0) {
+      final normFling = flingVelocityPxPerSec / width;
+      if (normFling > 0.65 && target < widget.count - 1) {
+        target += 1;
+      } else if (normFling < -0.65 && target > 0) {
+        target -= 1;
+      }
+    }
+
+    _targetSlot = target.toDouble();
+    _triggerSlotHaptic(_targetSlot);
+
+    if (CampusMotion.disabled(context)) {
+      _snapAll(_targetSlot);
+    } else {
+      _slotCtrl.animateTo(_targetSlot);
+      _velocityCtrl.animateTo(0.0);
+      _rawPanelDragPx = 0.0;
+      _panelDragCtrl.animateTo(0.0);
+      _scheduleReleaseOnArrival();
+    }
+
     if (target != widget.index) {
       widget.onSelected?.call(target);
     }
-    if (CampusMotion.disabled(context)) {
-      _glide.value = 1;
-      _lensBloom.value = 0;
-    } else {
-      _glide.forward(from: 0);
+  }
+
+  void _triggerSlotHaptic(double slot) {
+    final maxSlot = math.max(0, widget.count - 1);
+    final nearest = slot.round().clamp(0, maxSlot);
+    if (nearest != _lastHapticSlot) {
+      _lastHapticSlot = nearest;
+      HapticFeedback.selectionClick();
     }
   }
 
   @override
   void dispose() {
-    _glide.dispose();
-    _lensBloom.dispose();
+    _physics.removeListener(_onPhysicsTick);
+    _dockMotion?.resetSilently();
+    _slotCtrl.dispose();
+    _velocityCtrl.dispose();
+    _pressCtrl.dispose();
+    _scaleXCtrl.dispose();
+    _scaleYCtrl.dispose();
+    _panelDragCtrl.dispose();
+    _slotNotifier.dispose();
     super.dispose();
   }
 
@@ -1861,129 +2583,198 @@ class _LiquidGlassSlidingControlState extends State<LiquidGlassSlidingControl>
   Widget build(BuildContext context) {
     final glass = Theme.of(context).extension<GlassPalette>()!;
     final content = LayoutBuilder(
-      builder: (context, constraints) => GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: widget.onSelected == null
-            ? null
-            : (details) =>
-                  _updateDrag(details.localPosition, constraints.maxWidth),
-        onHorizontalDragUpdate: widget.onSelected == null
-            ? null
-            : (details) =>
-                  _updateDrag(details.localPosition, constraints.maxWidth),
-        onHorizontalDragEnd: widget.onSelected == null
-            ? null
-            : (_) => _endDrag(),
-        onHorizontalDragCancel: widget.onSelected == null ? null : _endDrag,
-        child: Padding(
-          padding: widget.padding,
-          child: Stack(
-            children: [
-              // Subtle shadow lift behind icons/text so the active droplet has
-              // crisp elevation without dimming foreground typography.
-              if (widget.index >= 0 && widget.count > 0 && !glass.opaque)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: Listenable.merge([_glide, _lensBloom]),
-                      builder: (context, _) {
-                        final slot = _currentSlot;
-                        final bloom = Curves.easeOutCubic.transform(
-                          _lensBloom.value,
-                        );
-                        final alignX = widget.count <= 1
-                            ? 0.0
-                            : (2 * slot / (widget.count - 1)) - 1;
-                        return Align(
-                          alignment: AlignmentDirectional(alignX, 0),
-                          child: FractionallySizedBox(
-                            widthFactor: 1 / widget.count,
-                            heightFactor: 1,
-                            child: Transform.scale(
-                              scaleX: 1.0 + 0.09 * bloom,
-                              scaleY: 1.0 + 0.05 * bloom,
-                              child: CustomPaint(
-                                painter: _GlassOuterShadowPainter(
-                                  borderRadius: BorderRadius.circular(
-                                    widget.lensRadius,
-                                  ),
-                                  color: glass.shadow.withValues(
-                                    alpha: ui.lerpDouble(
-                                      glass.isDark ? .34 : .13,
-                                      glass.isDark ? .48 : .22,
-                                      bloom,
-                                    )!,
-                                  ),
-                                  blurRadius: ui.lerpDouble(10, 18, bloom)!,
-                                  offsetY: ui.lerpDouble(3, 6, bloom)!,
-                                  spreadRadius: -3,
+      builder: (context, constraints) {
+        _lastWidth = constraints.maxWidth;
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: widget.onSelected == null
+              ? null
+              : (_) => _handlePointerDown(),
+          onPointerUp: widget.onSelected == null
+              ? null
+              : (_) => _handlePointerEnd(),
+          onPointerCancel: widget.onSelected == null
+              ? null
+              : (_) => _handlePointerEnd(),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragStart: widget.onSelected == null
+                ? null
+                : (details) =>
+                      _startDrag(details.localPosition, constraints.maxWidth),
+            onHorizontalDragUpdate: widget.onSelected == null
+                ? null
+                : (details) => _updateDrag(details, constraints.maxWidth),
+            onHorizontalDragEnd: widget.onSelected == null
+                ? null
+                : (details) => _endDrag(
+                    flingVelocityPxPerSec: details.velocity.pixelsPerSecond.dx,
+                    width: constraints.maxWidth,
+                  ),
+            onHorizontalDragCancel: widget.onSelected == null
+                ? null
+                : () => _endDrag(width: constraints.maxWidth),
+            child: Padding(
+              padding: widget.padding,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  // Subtle interactive radial spotlight inside segmented tracks.
+                  if (widget.drawTrack &&
+                      widget.index >= 0 &&
+                      widget.count > 0 &&
+                      !glass.opaque)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            widget.trackRadius,
+                          ),
+                          child: AnimatedBuilder(
+                            animation: _physics,
+                            builder: (context, _) {
+                              final bloom = _pressCtrl.value.clamp(0.0, 1.0);
+                              if (bloom <= 0.005) {
+                                return const SizedBox.shrink();
+                              }
+                              final frac =
+                                  ((_slotCtrl.value + 0.5) / widget.count)
+                                      .clamp(0.0, 1.0);
+                              return CustomPaint(
+                                painter: _GlassSpotlightPainter(
+                                  centerFraction: frac,
+                                  progress: bloom,
+                                  isDark: glass.isDark,
                                 ),
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(
-                                      widget.lensRadius,
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  // Subtle shadow lift behind icons/text so the active droplet
+                  // has crisp elevation without dimming foreground typography.
+                  if (widget.index >= 0 && widget.count > 0 && !glass.opaque)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: AnimatedBuilder(
+                          animation: _physics,
+                          builder: (context, _) {
+                            final slot = _slotCtrl.value;
+                            final bloom = _pressCtrl.value.clamp(0.0, 1.0);
+                            final vel = _velocityCtrl.value;
+                            final speedTerm = (vel.abs() * 0.12).clamp(
+                              0.0,
+                              0.18,
+                            );
+                            final scaleX = _scaleXCtrl.value * (1 + speedTerm);
+                            final scaleY =
+                                _scaleYCtrl.value * (1 - speedTerm * 0.32);
+                            final alignX = widget.count <= 1
+                                ? 0.0
+                                : (2 * slot / (widget.count - 1)) - 1;
+                            return Align(
+                              alignment: AlignmentDirectional(alignX, 0),
+                              child: FractionallySizedBox(
+                                widthFactor: 1 / widget.count,
+                                heightFactor: 1,
+                                child: Transform.scale(
+                                  scaleX: scaleX,
+                                  scaleY: scaleY,
+                                  child: CustomPaint(
+                                    painter: _GlassOuterShadowPainter(
+                                      borderRadius: BorderRadius.circular(
+                                        widget.lensRadius,
+                                      ),
+                                      color: glass.shadow.withValues(
+                                        alpha: ui.lerpDouble(
+                                          glass.isDark ? .34 : .13,
+                                          glass.isDark ? .52 : .24,
+                                          bloom,
+                                        )!,
+                                      ),
+                                      blurRadius: ui.lerpDouble(10, 20, bloom)!,
+                                      offsetY: ui.lerpDouble(3, 6.5, bloom)!,
+                                      spreadRadius: -3,
                                     ),
-                                    color: Colors.white.withValues(
-                                      alpha: glass.isDark
-                                          ? ui.lerpDouble(.06, .09, bloom)!
-                                          : ui.lerpDouble(.18, .22, bloom)!,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(
+                                          widget.lensRadius,
+                                        ),
+                                        color: Colors.white.withValues(
+                                          alpha: glass.isDark
+                                              ? ui.lerpDouble(.07, .04, bloom)!
+                                              : ui.lerpDouble(.20, .10, bloom)!,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                        );
-                      },
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  _LiquidGlassSlotInherited(
+                    notifier: _slotNotifier,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: widget.child,
                     ),
                   ),
-                ),
-              Material(type: MaterialType.transparency, child: widget.child),
-              // Water-clear optical liquid droplet layered ABOVE icons/text
-              // (with IgnorePointer) so gliding/scrubbing refracts and
-              // magnifies the labels and icons underneath like iOS 26.
-              if (widget.index >= 0 && widget.count > 0)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: Listenable.merge([_glide, _lensBloom]),
-                      builder: (context, _) {
-                        final slot = _currentSlot;
-                        final bloom = Curves.easeOutCubic.transform(
-                          _lensBloom.value,
-                        );
-                        final alignX = widget.count <= 1
-                            ? 0.0
-                            : (2 * slot / (widget.count - 1)) - 1;
-                        final scaleX = 1.0 + 0.09 * bloom;
-                        final scaleY = 1.0 + 0.05 * bloom;
-                        return Align(
-                          alignment: AlignmentDirectional(alignX, 0),
-                          child: FractionallySizedBox(
-                            widthFactor: 1 / widget.count,
-                            heightFactor: 1,
-                            child: Transform.scale(
-                              scaleX: scaleX,
-                              scaleY: scaleY,
-                              child: _ConvexCrystalLens(
-                                key: widget.lensKey,
-                                glass: glass,
-                                bloom: bloom,
-                                slot: slot,
-                                radius: widget.lensRadius,
-                                useShader: widget.useLensShader,
+                  // Water-clear optical liquid droplet layered ABOVE icons/text
+                  // (with IgnorePointer) so gliding/scrubbing refracts,
+                  // magnifies and disperses the labels/icons underneath.
+                  if (widget.index >= 0 && widget.count > 0)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: AnimatedBuilder(
+                          animation: _physics,
+                          builder: (context, _) {
+                            final slot = _slotCtrl.value;
+                            final bloom = _pressCtrl.value.clamp(0.0, 1.0);
+                            final vel = _velocityCtrl.value;
+                            final speedTerm = (vel.abs() * 0.12).clamp(
+                              0.0,
+                              0.18,
+                            );
+                            final scaleX = _scaleXCtrl.value * (1 + speedTerm);
+                            final scaleY =
+                                _scaleYCtrl.value * (1 - speedTerm * 0.32);
+                            final alignX = widget.count <= 1
+                                ? 0.0
+                                : (2 * slot / (widget.count - 1)) - 1;
+                            return Align(
+                              alignment: AlignmentDirectional(alignX, 0),
+                              child: FractionallySizedBox(
+                                widthFactor: 1 / widget.count,
+                                heightFactor: 1,
+                                child: Transform.scale(
+                                  scaleX: scaleX,
+                                  scaleY: scaleY,
+                                  child: _ConvexCrystalLens(
+                                    key: widget.lensKey,
+                                    glass: glass,
+                                    bloom: bloom,
+                                    slot: slot,
+                                    radius: widget.lensRadius,
+                                    useShader: widget.useLensShader,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                        );
-                      },
+                            );
+                          },
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
 
     if (!widget.drawTrack) return content;
@@ -2004,11 +2795,10 @@ class _LiquidGlassSlidingControlState extends State<LiquidGlassSlidingControl>
 }
 
 /// Pure colorless liquid-glass convex sliding droplet:
-/// - Water-clear center (zero milky white slab, zero blue/colored bottom).
-/// - Crisp top-left specular meniscus + opposite bottom-right caustic gleam.
-/// - Activates live single-pass GPU magnification, edge refraction & prismatic
-///   dispersion while gliding or scrubbing so icons/text visibly bend like a
-///   water droplet moving across the bar.
+/// - Zero-copy bypass at rest (`bloom <= 0.01`) so idle frames cost zero
+///   backdrop copies.
+/// - Activates live 3D Snell refraction, center magnification & 7-band corner-
+///   modulated spectral dispersion while pressed, gliding, or scrubbing.
 class _ConvexCrystalLens extends StatelessWidget {
   const _ConvexCrystalLens({
     super.key,
@@ -2029,7 +2819,7 @@ class _ConvexCrystalLens extends StatelessWidget {
   Widget build(BuildContext context) {
     final borderRadius = BorderRadius.circular(radius);
     final topGlint = glass.isDark
-        ? ui.lerpDouble(.10, .16, bloom)!
+        ? ui.lerpDouble(.10, .18, bloom)!
         : ui.lerpDouble(.26, .34, bloom)!;
 
     // Water-clear overlay lens: pure transparent center so text/icons stay
@@ -2055,7 +2845,7 @@ class _ConvexCrystalLens extends StatelessWidget {
     );
 
     if (useShader &&
-        bloom > 0.02 &&
+        bloom > 0.01 &&
         !glass.opaque &&
         !MediaQuery.highContrastOf(context) &&
         LiquidGlassShader.program.value != null &&
@@ -2066,13 +2856,15 @@ class _ConvexCrystalLens extends StatelessWidget {
         borderRadius: borderRadius,
         child: _LiquidGlassBackdrop(
           blur: 0,
-          saturation: 1.0 + 0.35 * bloom,
+          saturation: 1.0 + 0.38 * bloom,
           radius: clampedRadius,
-          refract: 10.0 * bloom,
-          chroma: 2.4 * bloom,
-          zoom: 0.06 * bloom,
+          refract: 13.0 * bloom,
+          chroma: 3.2 * bloom,
+          zoom: 0.075 * bloom,
           dpr: dpr,
           isDark: glass.isDark,
+          lensMode: true,
+          press: bloom,
           program: LiquidGlassShader.program.value,
           trackingPhase: slot,
           child: droplet,

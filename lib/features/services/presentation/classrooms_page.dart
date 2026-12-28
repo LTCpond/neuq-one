@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
@@ -544,7 +545,7 @@ class _ScheduleViewToggle extends StatelessWidget {
           padding: const EdgeInsets.all(3),
           child: Row(
             children: [
-              for (final (table, icon, label) in items)
+              for (final (itemIndex, (table, icon, label)) in items.indexed)
                 Expanded(
                   child: Semantics(
                     selected: showTable == table,
@@ -554,12 +555,40 @@ class _ScheduleViewToggle extends StatelessWidget {
                         borderRadius: BorderRadius.circular(999),
                         onTap: () => onChanged(table),
                         child: Center(
-                          child: Icon(
-                            icon,
-                            size: 19,
-                            color: showTable == table
-                                ? colors.onSurface
-                                : colors.onSurface.withValues(alpha: .64),
+                          child: Builder(
+                            builder: (context) {
+                              final slotState = LiquidGlassSlotScope.stateOf(
+                                context,
+                                itemIndex,
+                              );
+                              final activeColor = liquidGlassActiveAccent(
+                                context,
+                              );
+                              final idleColor = colors.onSurface.withValues(
+                                alpha: .64,
+                              );
+                              final color = slotState != null
+                                  ? Color.lerp(
+                                      idleColor,
+                                      activeColor,
+                                      slotState.proximity,
+                                    )!
+                                  : (showTable == table
+                                        ? activeColor
+                                        : idleColor);
+                              final scale =
+                                  (slotState != null &&
+                                      !CampusMotion.disabled(context))
+                                  ? 1.0 +
+                                        0.08 *
+                                            slotState.proximity *
+                                            slotState.press
+                                  : 1.0;
+                              return Transform.scale(
+                                scale: scale,
+                                child: Icon(icon, size: 19, color: color),
+                              );
+                            },
                           ),
                         ),
                       ),

@@ -462,10 +462,14 @@ class _AdaptiveNavigation extends StatelessWidget {
                     selectedIndex: selectedIndex,
                     onDestinationSelected: onSelected,
                     destinations: [
-                      for (final tab in _tabs)
+                      for (final (index, tab) in _tabs.indexed)
                         NavigationDestination(
-                          icon: _TabIcon(tab.icon),
-                          selectedIcon: _TabIcon(tab.icon, selected: true),
+                          icon: _TabIcon(tab.icon, tabIndex: index),
+                          selectedIcon: _TabIcon(
+                            tab.icon,
+                            selected: true,
+                            tabIndex: index,
+                          ),
                           label: tab.label,
                         ),
                     ],
@@ -478,11 +482,17 @@ class _AdaptiveNavigation extends StatelessWidget {
 }
 
 class _TabIcon extends StatelessWidget {
-  const _TabIcon(this.name, {this.selected = false, this.rail = false});
+  const _TabIcon(
+    this.name, {
+    this.selected = false,
+    this.rail = false,
+    this.tabIndex,
+  });
 
   final String name;
   final bool selected;
   final bool rail;
+  final int? tabIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -490,27 +500,49 @@ class _TabIcon extends StatelessWidget {
     final colors = theme.colorScheme;
     final glass = theme.extension<GlassPalette>();
     final duration = CampusMotion.duration(context, CampusMotion.fastDuration);
+    final slotState = (!rail && glass != null && tabIndex != null)
+        ? LiquidGlassSlotScope.stateOf(context, tabIndex!)
+        : null;
+    final Color iconColor;
+    if (slotState != null) {
+      iconColor = Color.lerp(
+        colors.onSurfaceVariant,
+        liquidGlassActiveAccent(context),
+        slotState.proximity,
+      )!;
+    } else {
+      iconColor = selected
+          ? (rail
+                ? colors.onPrimaryContainer
+                : (glass != null
+                      ? liquidGlassActiveAccent(context)
+                      : colors.primary))
+          : colors.onSurfaceVariant;
+    }
+    final lensScale = (slotState != null && !CampusMotion.disabled(context))
+        ? 1.0 + 0.12 * slotState.proximity * slotState.press
+        : 1.0;
+
     return SizedBox(
       width: rail ? 24 : 56,
       height: rail ? 24 : (glass != null ? 26 : 32),
       child: Center(
-        child: TweenAnimationBuilder<double>(
-          key: ValueKey(selected),
-          tween: Tween(begin: selected ? .88 : 1.0, end: 1.0),
-          duration: duration,
-          curve: CampusMotion.springCurve,
-          builder: (context, scale, child) =>
-              Transform.scale(scale: scale, child: child),
-          child: Image.asset(
-            'assets/ui/nav-$name.png',
-            width: 24,
-            height: 24,
-            color: selected
-                ? (rail
-                      ? colors.onPrimaryContainer
-                      : (glass != null ? colors.onSurface : colors.primary))
-                : colors.onSurfaceVariant,
-            excludeFromSemantics: true,
+        child: Transform.scale(
+          scale: lensScale,
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey(selected),
+            tween: Tween(begin: selected ? .88 : 1.0, end: 1.0),
+            duration: duration,
+            curve: CampusMotion.springCurve,
+            builder: (context, scale, child) =>
+                Transform.scale(scale: scale, child: child),
+            child: Image.asset(
+              'assets/ui/nav-$name.png',
+              width: 24,
+              height: 24,
+              color: iconColor,
+              excludeFromSemantics: true,
+            ),
           ),
         ),
       ),

@@ -32,7 +32,7 @@ class PlanFilterBar extends StatelessWidget {
 
     Widget labels({required bool isGlass}) => Row(
       children: [
-        for (final filter in values)
+        for (final (index, filter) in values.indexed)
           Expanded(
             child: Semantics(
               button: true,
@@ -44,22 +44,51 @@ class PlanFilterBar extends StatelessWidget {
                 child: Center(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: AnimatedDefaultTextStyle(
-                      duration: duration,
-                      curve: CampusMotion.easeOutCurve,
-                      style: baseStyle.copyWith(
-                        color: filter == selected
-                            ? (isGlass ? colors.onSurface : colors.onPrimary)
-                            : (isGlass
-                                  ? colors.onSurface.withValues(alpha: .66)
-                                  : colors.onSurfaceVariant),
-                        fontSize: 12.5,
-                        fontWeight: filter == selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        height: 1.2,
-                      ),
-                      child: Text(filter.label),
+                    child: Builder(
+                      builder: (context) {
+                        final slotState = isGlass
+                            ? LiquidGlassSlotScope.stateOf(context, index)
+                            : null;
+                        final activeColor = isGlass
+                            ? liquidGlassActiveAccent(context)
+                            : colors.onPrimary;
+                        final idleColor = isGlass
+                            ? colors.onSurface.withValues(alpha: .66)
+                            : colors.onSurfaceVariant;
+                        final labelColor = slotState != null
+                            ? Color.lerp(
+                                idleColor,
+                                activeColor,
+                                slotState.proximity,
+                              )!
+                            : (filter == selected ? activeColor : idleColor);
+                        final lensScale =
+                            (slotState != null &&
+                                !CampusMotion.disabled(context))
+                            ? 1.0 + 0.05 * slotState.proximity * slotState.press
+                            : 1.0;
+                        return Transform.scale(
+                          scale: lensScale,
+                          child: AnimatedDefaultTextStyle(
+                            duration: slotState != null
+                                ? Duration.zero
+                                : duration,
+                            curve: CampusMotion.easeOutCurve,
+                            style: baseStyle.copyWith(
+                              color: labelColor,
+                              fontSize: 12.5,
+                              fontWeight:
+                                  (slotState != null
+                                      ? slotState.proximity > 0.5
+                                      : filter == selected)
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              height: 1.2,
+                            ),
+                            child: Text(filter.label),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),

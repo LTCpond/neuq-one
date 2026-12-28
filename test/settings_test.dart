@@ -295,6 +295,100 @@ void main() {
     );
 
     testWidgets(
+      'Liquid Glass floating dock supports spring tap flight and horizontal drag scrubbing in $brightness',
+      (tester) async {
+        var selectedIndex = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: liquidGlassTheme(brightness),
+            home: StatefulBuilder(
+              builder: (context, setState) => Scaffold(
+                extendBody: true,
+                body: const SizedBox.expand(),
+                bottomNavigationBar: GlassToolbarSurface(
+                  child: GlassNavigationIndicator(
+                    index: selectedIndex,
+                    count: 3,
+                    onSelected: (next) => setState(() => selectedIndex = next),
+                    child: NavigationBar(
+                      selectedIndex: selectedIndex,
+                      onDestinationSelected: (next) =>
+                          setState(() => selectedIndex = next),
+                      destinations: const [
+                        NavigationDestination(
+                          icon: Icon(Icons.calendar_today),
+                          label: '课表',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.school),
+                          label: '学业',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.person),
+                          label: '我的',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final lensFinder = find.byKey(const ValueKey('liquid-glass-nav-lens'));
+        expect(
+          tester.getCenter(lensFinder).dx,
+          closeTo(tester.getCenter(find.text('课表')).dx, 2),
+        );
+
+        // Simulate realistic human taps (pointer down held across frames before
+        // pointer up) repeatedly to ensure the floating dock never unmounts the
+        // NavigationBar mid-gesture.
+        Future<void> realisticTap(String label) async {
+          final gesture = await tester.startGesture(
+            tester.getCenter(find.text(label)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+          await gesture.up();
+          await tester.pumpAndSettle();
+        }
+
+        await realisticTap('我的');
+        expect(selectedIndex, 2);
+        expect(
+          tester.getCenter(lensFinder).dx,
+          closeTo(tester.getCenter(find.text('我的')).dx, 2),
+        );
+
+        await realisticTap('学业');
+        expect(selectedIndex, 1);
+        expect(
+          tester.getCenter(lensFinder).dx,
+          closeTo(tester.getCenter(find.text('学业')).dx, 2),
+        );
+
+        await realisticTap('课表');
+        expect(selectedIndex, 0);
+        expect(
+          tester.getCenter(lensFinder).dx,
+          closeTo(tester.getCenter(find.text('课表')).dx, 2),
+        );
+
+        final from = tester.getCenter(find.text('课表'));
+        final to = tester.getCenter(find.text('我的'));
+        await tester.dragFrom(from, Offset(to.dx - from.dx, 0));
+        await tester.pumpAndSettle();
+        expect(selectedIndex, 2);
+        expect(
+          tester.getCenter(lensFinder).dx,
+          closeTo(tester.getCenter(find.text('我的')).dx, 2),
+        );
+      },
+    );
+
+    testWidgets(
       'Liquid Glass date and time pickers use opaque high-contrast backgrounds in $brightness',
       (tester) async {
         final theme = liquidGlassTheme(brightness);

@@ -38,9 +38,10 @@ class CampusSegmentedPicker<T> extends StatelessWidget {
 
     final row = Row(
       children: [
-        for (final value in values)
+        for (final (itemIndex, value) in values.indexed)
           Expanded(
             child: _Segment(
+              index: itemIndex,
               label: labelOf(value),
               selected: value == selected,
               glass: glass,
@@ -117,6 +118,7 @@ class CampusSegmentedPicker<T> extends StatelessWidget {
 
 class _Segment extends StatelessWidget {
   const _Segment({
+    required this.index,
     required this.label,
     required this.selected,
     required this.glass,
@@ -124,6 +126,7 @@ class _Segment extends StatelessWidget {
     required this.onTap,
   });
 
+  final int index;
   final String label;
   final bool selected;
   final GlassPalette? glass;
@@ -133,10 +136,22 @@ class _Segment extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final selectedColor = glass != null ? colors.onSurface : Colors.white;
+    final slotState = glass != null
+        ? LiquidGlassSlotScope.stateOf(context, index)
+        : null;
+    final selectedColor = glass != null
+        ? liquidGlassActiveAccent(context)
+        : Colors.white;
     final unselectedColor = glass != null
         ? colors.onSurface.withValues(alpha: .66)
         : colors.onSurfaceVariant;
+    final textColor = slotState != null
+        ? Color.lerp(unselectedColor, selectedColor, slotState.proximity)!
+        : (selected ? selectedColor : unselectedColor);
+    final lensScale = (slotState != null && !CampusMotion.disabled(context))
+        ? 1.0 + 0.05 * slotState.proximity * slotState.press
+        : 1.0;
+
     return Semantics(
       button: true,
       selected: selected,
@@ -148,15 +163,23 @@ class _Segment extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
             child: Center(
-              child: AnimatedDefaultTextStyle(
-                duration: duration,
-                curve: CampusMotion.easeOutCurve,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: selected ? selectedColor : unselectedColor,
+              child: Transform.scale(
+                scale: lensScale,
+                child: AnimatedDefaultTextStyle(
+                  duration: slotState != null ? Duration.zero : duration,
+                  curve: CampusMotion.easeOutCurve,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight:
+                        (slotState != null
+                            ? slotState.proximity > 0.5
+                            : selected)
+                        ? FontWeight.w700
+                        : FontWeight.w600,
+                    color: textColor,
+                  ),
+                  child: Text(label, textAlign: TextAlign.center),
                 ),
-                child: Text(label, textAlign: TextAlign.center),
               ),
             ),
           ),
