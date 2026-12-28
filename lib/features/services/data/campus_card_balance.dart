@@ -8,12 +8,22 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../../core/auth/neuq_login_protocol.dart';
 import '../../../core/auth/school_auth.dart';
 import '../../../core/diagnostics/diagnostics.dart';
+import '../../../core/network/data_failure.dart';
 import '../../../core/network/neuq_client.dart' show schoolFailureCode;
 import 'campus_card_protocol.dart';
 
 typedef CampusCardBalance = ({int cents, DateTime readAt});
 
-enum CampusCardRefreshStatus { updated, signInRequired, unavailable }
+enum CampusCardRefreshStatus {
+  updated,
+  signInRequired,
+  unavailable,
+  network,
+  timeout,
+  parse,
+  account,
+  cacheWrite,
+}
 
 class CampusCardRepository {
   CampusCardRepository(
@@ -35,11 +45,13 @@ class CampusCardRepository {
     try {
       final data = jsonDecode(stored);
       if (data is! Map || data['cents'] is! int || data['readAt'] is! String) {
-        return null;
+        throw const FormatException();
       }
       final cents = data['cents'] as int;
       final date = DateTime.tryParse(data['readAt'] as String);
-      if (date == null || !validCampusCardCents(cents)) return null;
+      if (date == null || !validCampusCardCents(cents)) {
+        throw const FormatException();
+      }
       return (cents: cents, readAt: date.toUtc());
     } on FormatException catch (error) {
       diagnostics.record(
@@ -47,7 +59,7 @@ class CampusCardRepository {
         DiagnosticStage.decode,
         error: error,
       );
-      return null;
+      throw DataFailure.cacheRead;
     }
   }
 
@@ -63,10 +75,21 @@ class CampusCardRepository {
     if (_disposed || after != before) throw CampusCardReadFailure.unreadable;
     final cents = readCampusCardBalance(before, evidence, _subject);
     final now = DateTime.now().toUtc();
-    await _storage.write(
-      key: _key,
-      value: jsonEncode({'cents': cents, 'readAt': now.toIso8601String()}),
-    );
+    try {
+      await _storage.write(
+        key: _key,
+        value: jsonEncode({'cents': cents, 'readAt': now.toIso8601String()}),
+      );
+    } catch (error, stack) {
+      diagnostics.record(
+        DiagnosticModule.campusCard,
+        DiagnosticStage.write,
+        error: error,
+        stack: stack,
+        code: DiagnosticCode.cacheWrite,
+      );
+      Error.throwWithStackTrace(DataFailure.cacheWrite, stack);
+    }
     return (cents: cents, readAt: now);
   }
 
@@ -96,11 +119,11 @@ class CampusCardRepository {
   Future<CampusCardBalance> _readOfficialPage() async {
     final controller = WebViewController();
     final result = Completer<CampusCardBalance?>();
-    var failure = CampusCardReadFailure.unreadable;
+    Object failure = CampusCardReadFailure.unreadable;
     var navigation = 0;
     var attemptedSchoolSignIn = false;
     var waitingForSchoolSignIn = false;
-    void fail(CampusCardReadFailure error) {
+    void fail(Object error) {
       if (result.isCompleted) return;
       failure = error;
       result.complete(null);
@@ -132,7 +155,7 @@ class CampusCardRepository {
             error: error,
           );
           if (currentNavigation == navigation) {
-            fail(CampusCardReadFailure.unreadable);
+            fail(DataFailure.of(error));
           }
           return;
         }
@@ -201,7 +224,7 @@ class CampusCardRepository {
               code: DiagnosticCode.network,
               error: error,
             );
-            fail(CampusCardReadFailure.unreadable);
+            fail(DataFailure.network);
           }
         },
       ),
@@ -216,7 +239,7 @@ class CampusCardRepository {
           DiagnosticStage.request,
           code: DiagnosticCode.timeout,
         );
-        fail(CampusCardReadFailure.unreadable);
+        fail(DataFailure.timeout);
         return null;
       },
     );
@@ -268,16 +291,26 @@ final campusCardRefreshProvider =
               : DiagnosticCode.sessionExpired,
           error: error,
         );
-        return error == CampusCardReadFailure.unreadable
-            ? CampusCardRefreshStatus.unavailable
-            : CampusCardRefreshStatus.signInRequired;
+        return switch (error) {
+          CampusCardReadFailure.unreadable => CampusCardRefreshStatus.parse,
+          CampusCardReadFailure.accountMismatch =>
+            CampusCardRefreshStatus.account,
+          CampusCardReadFailure.signInRequired =>
+            CampusCardRefreshStatus.signInRequired,
+        };
       } catch (error) {
         diagnostics.record(
           DiagnosticModule.campusCard,
           DiagnosticStage.sync,
           error: error,
         );
-        return CampusCardRefreshStatus.unavailable;
+        return switch (DataFailure.of(error)) {
+          DataFailure.network => CampusCardRefreshStatus.network,
+          DataFailure.timeout => CampusCardRefreshStatus.timeout,
+          DataFailure.parse => CampusCardRefreshStatus.parse,
+          DataFailure.cacheWrite => CampusCardRefreshStatus.cacheWrite,
+          _ => CampusCardRefreshStatus.unavailable,
+        };
       }
     }, retry: (_, _) => null);
 

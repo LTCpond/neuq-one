@@ -1,3 +1,5 @@
+import '../../../core/network/data_failure.dart';
+
 import 'dart:io' show HttpDate, HttpException;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,11 +24,13 @@ class ClassroomsState {
     this.snapshot,
     this.isLoading = false,
     this.refreshFailed = false,
+    this.failure,
   });
 
   final ClassroomWeek? snapshot;
   final bool isLoading;
   final bool refreshFailed;
+  final DataFailure? failure;
 }
 
 class Classrooms extends Notifier<ClassroomsState> {
@@ -45,9 +49,11 @@ class Classrooms extends Notifier<ClassroomsState> {
   Future<void> refresh({bool force = false}) {
     final version = _writes.version;
     if (version == null) return Future.value();
-    return _inFlight ??= _refresh(force, version).whenComplete(() {
-      if (_writes.current(version)) _inFlight = null;
-    });
+    return _inFlight ??= DiagnosticTrace(DiagnosticOperation.classrooms)
+        .run(() => _refresh(force, version))
+        .whenComplete(() {
+          if (_writes.current(version)) _inFlight = null;
+        });
   }
 
   Future<void> clearCache() {
@@ -66,6 +72,7 @@ class Classrooms extends Notifier<ClassroomsState> {
     bool current() => ref.mounted && _writes.current(version);
     final cache = ref.read(classroomCacheProvider);
     final clock = ref.read(classroomsClockProvider);
+    DataFailure? cacheError;
     if (!_loadedCache) {
       _loadedCache = true;
       try {
@@ -78,6 +85,7 @@ class Classrooms extends Notifier<ClassroomsState> {
           state = ClassroomsState(snapshot: snapshot);
         }
       } catch (error) {
+        cacheError = DataFailure.cacheRead;
         diagnostics.record(
           DiagnosticModule.cache,
           DiagnosticStage.read,
@@ -107,7 +115,7 @@ class Classrooms extends Notifier<ClassroomsState> {
             lastModified: cached?.lastModified,
           )
         : null;
-    final (response, history) = await _fetch(
+    final (response, history, failure) = await _fetch(
       force || newDay || previousAttempt != null,
       previous,
       validators,
@@ -119,6 +127,7 @@ class Classrooms extends Notifier<ClassroomsState> {
       state = ClassroomsState(
         snapshot: history ?? previous,
         refreshFailed: true,
+        failure: cacheError ?? failure,
       );
       return;
     }
@@ -159,7 +168,10 @@ class Classrooms extends Notifier<ClassroomsState> {
     }
   }
 
-  Future<(PublicDataResponse<(String, ClassroomWeek)>?, ClassroomWeek?)> _fetch(
+  Future<
+    (PublicDataResponse<(String, ClassroomWeek)>?, ClassroomWeek?, DataFailure?)
+  >
+  _fetch(
     bool revalidate,
     ClassroomWeek? previous,
     PublicDataValidators? validators,
@@ -205,9 +217,16 @@ class Classrooms extends Notifier<ClassroomsState> {
               return (body, parsed);
             },
           );
-      return (response, null);
-    } on PublicDataException {
-      return (null, history);
+      return (response, null, null);
+    } on PublicDataException catch (error) {
+      final failure = DataFailure.of(error);
+      diagnostics.record(
+        DiagnosticModule.classrooms,
+        DiagnosticStage.sync,
+        code: failure.code,
+        error: error,
+      );
+      return (null, history, failure);
     }
   }
 

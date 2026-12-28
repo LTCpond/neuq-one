@@ -1,3 +1,5 @@
+import '../../../core/network/data_failure.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -80,9 +82,11 @@ class _EmploymentPageState extends ConsumerState<EmploymentPage> {
                   setState(() => _kind = selection.single),
             ),
           const SizedBox(height: 12),
+          if (cache.hasError && snapshot == null)
+            Text(DataFailure.cacheRead.label),
           if (updated != null)
             Text(
-              '${current.hasError ? '刷新失败 · ' : ''}'
+              '${current.hasError ? '${DataFailure.of(current.error).publicLabel} · ' : ''}'
               '更新于 ${shortDate(updated)} ${clockLabel(updated.hour * 60 + updated.minute)}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
@@ -90,6 +94,7 @@ class _EmploymentPageState extends ConsumerState<EmploymentPage> {
             const LinearProgressIndicator(),
           const SizedBox(height: 8),
           DataPanel<EmploymentSnapshot?>(
+            local: false,
             value: snapshot == null ? current : AsyncData(snapshot),
             retry: refresh,
             builder: (snapshot) {

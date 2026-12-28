@@ -5,6 +5,7 @@ import '../core/auth/neuq_login_protocol.dart';
 import '../core/auth/school_auth.dart';
 import '../core/database/school_data.dart';
 import '../core/network/official_browser.dart';
+import '../core/network/data_failure.dart';
 import '../core/widgets/screen.dart';
 import 'school_login_form.dart';
 
@@ -50,8 +51,8 @@ class _SchoolReconnectButtonState extends ConsumerState<SchoolReconnectButton> {
       } else if (error != SchoolRequestFailure.cancelled) {
         showMessage(context, error.message);
       }
-    } catch (_) {
-      if (mounted) showMessage(context, '暂时无法恢复教务连接，请检查网络或稍后重试。');
+    } catch (error) {
+      if (mounted) showMessage(context, DataFailure.of(error).label);
     } finally {
       if (mounted) setState(() => _open = false);
     }

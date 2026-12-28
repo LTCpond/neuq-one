@@ -163,6 +163,17 @@ class PublicDataClient {
     Duration timeout = _timeout,
     int maxBytes = _maxBytes,
   }) async {
+    final trace =
+        DiagnosticTrace.current ??
+        DiagnosticTrace(switch (path) {
+          '/api/v1/classrooms/week.json' => DiagnosticOperation.classrooms,
+          '/assets/maps/campus-map.png' => DiagnosticOperation.campusMap,
+          '/assets/app/latest.json' => DiagnosticOperation.updates,
+          _ when path.startsWith('/assets/policies/') =>
+            DiagnosticOperation.policies,
+          _ => DiagnosticOperation.publicDownload,
+        });
+    int retries = 0;
     final [primary, backup] = _endpoints[source]!;
     final primaryResource = primary.resource(source, path);
     final backupResource = backup.resource(source, path);
@@ -174,7 +185,7 @@ class PublicDataClient {
     var failure = const PublicDataException(DiagnosticCode.sourceCoolingDown);
     for (final MapEntry(key: resource, value: endpoint) in candidates.entries) {
       if (!endpoint.isReady(_clock())) {
-        _log(endpoint, DiagnosticCode.sourceCoolingDown, total.elapsed);
+        _log(trace, endpoint, DiagnosticCode.sourceCoolingDown, total.elapsed);
         continue;
       }
       var budget = timeout - total.elapsed;
@@ -187,17 +198,19 @@ class PublicDataClient {
         if (primaryBudget < budget) budget = primaryBudget;
       }
       if (endpoint == backup) {
-        _log(endpoint, DiagnosticCode.sourceSwitch, total.elapsed);
+        _log(trace, endpoint, DiagnosticCode.sourceSwitch, total.elapsed);
       }
       final previousCooldown = endpoint.retryAt;
       if (previousCooldown != null) {
         endpoint.probing = true;
-        _log(endpoint, DiagnosticCode.sourceProbe, total.elapsed);
+        _log(trace, endpoint, DiagnosticCode.sourceProbe, total.elapsed);
       }
+      final info = DiagnosticRequest(endpoint.label, retry: retries++);
       final attempt = Stopwatch()..start();
       try {
         final result = await _attempt(
           resource,
+          info,
           accept: accept,
           decode: decode,
           validators: validators?.resource == resource ? validators : null,
@@ -209,9 +222,15 @@ class PublicDataClient {
         if (identical(endpoint.retryAt, previousCooldown)) {
           endpoint.retryAt = null;
         }
-        _log(endpoint, DiagnosticCode.completed, attempt.elapsed);
+        _log(
+          trace,
+          endpoint,
+          DiagnosticCode.completed,
+          attempt.elapsed,
+          request: info,
+        );
         return result;
-      } on PublicDataException catch (error) {
+      } on PublicDataException catch (error, stack) {
         failure = error;
         if (identical(endpoint.retryAt, previousCooldown)) {
           endpoint.retryAt = _coolsOrigin(error.code)
@@ -219,11 +238,15 @@ class PublicDataClient {
               : null;
         }
         _log(
+          trace,
           endpoint,
           error.code,
           attempt.elapsed,
           status: error.status,
           failed: true,
+          request: info,
+          error: error,
+          stack: stack,
         );
       } finally {
         if (previousCooldown != null) endpoint.probing = false;
@@ -233,7 +256,8 @@ class PublicDataClient {
   }
 
   Future<PublicDataResponse<T>> _attempt<T>(
-    Uri resource, {
+    Uri resource,
+    DiagnosticRequest info, {
     required String accept,
     required FutureOr<T> Function(Uint8List) decode,
     required PublicDataValidators? validators,
@@ -262,6 +286,7 @@ class PublicDataClient {
     try {
       return await _read(
         request,
+        info,
         decode,
         maxBytes,
         sentValidators,
@@ -297,6 +322,7 @@ class PublicDataClient {
 
   Future<PublicDataResponse<T>> _read<T>(
     http.BaseRequest request,
+    DiagnosticRequest info,
     FutureOr<T> Function(Uint8List) decode,
     int maxBytes,
     bool sentValidators,
@@ -310,6 +336,7 @@ class PublicDataClient {
               throw const PublicDataException(DiagnosticCode.responseTimeout),
         );
     final status = response.statusCode;
+    info.received(status, response.headers);
     if (status != 200) {
       response.stream.listen(null).cancel().ignore();
       if (status == 304 && sentValidators && (canReuseCache?.call() ?? true)) {
@@ -347,6 +374,7 @@ class PublicDataClient {
           throw const PublicDataException(DiagnosticCode.responseTooLarge);
         }
         bytes.add(chunk);
+        info.bytes = bytes.length;
       }
     } finally {
       chunks.cancel().ignore();
@@ -359,8 +387,12 @@ class PublicDataClient {
         request.url,
         notModified: false,
       );
-    } on FormatException {
-      throw const PublicDataException(DiagnosticCode.invalidData);
+    } catch (error, stack) {
+      if (error is! FormatException && error is! TypeError) rethrow;
+      Error.throwWithStackTrace(
+        const PublicDataException(DiagnosticCode.invalidData),
+        stack,
+      );
     }
   }
 
@@ -379,14 +411,24 @@ class PublicDataClient {
   };
 
   static void _log(
+    DiagnosticTrace trace,
     _Endpoint endpoint,
     DiagnosticCode code,
     Duration elapsed, {
     int? status,
     bool failed = false,
+    DiagnosticRequest? request,
+    Object? error,
+    StackTrace? stack,
   }) => diagnostics.record(
     DiagnosticModule.publicData,
-    DiagnosticStage.request,
+    code == DiagnosticCode.invalidData
+        ? DiagnosticStage.decode
+        : DiagnosticStage.request,
+    trace: trace,
+    request: request,
+    error: error,
+    stack: stack,
     code: code,
     level: failed ? DiagnosticSeverity.warn : DiagnosticSeverity.debug,
     endpoint: endpoint.label,

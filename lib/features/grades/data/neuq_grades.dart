@@ -4,131 +4,230 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 import 'package:uuid/uuid.dart';
 
+import '../../../core/diagnostics/diagnostics.dart';
+import '../../../core/diagnostics/parse_report.dart';
+import '../../../core/network/visible_page.dart';
 import '../../timetable/data/neuq_timetable.dart';
 import '../../timetable/domain/timetable.dart';
 import '../domain/grades.dart';
 
-SchoolGradeBook readNeuqGrades(String source, Iterable<Semester> catalog) {
-  final page = html.parse(source);
-  final known = {
-    ...neuqPublishedTerms,
-    for (final term in catalog) term.name: term,
-  };
-  final grades = <Grade>[];
-  final terms = <String, Semester>{};
-  final gpa = <String, double>{};
-  final attempts = <String, int>{};
-  var foundGradeGrid = false;
+SchoolGradeBook readNeuqGrades(String source, Iterable<Semester> catalog) =>
+    ParseReport(DiagnosticModule.grades, DiagnosticEndpoint.grades, {
+      DiagnosticField.course,
+      DiagnosticField.credit,
+      DiagnosticField.score,
+    }).run((log) {
+      final page = html.parse(source);
+      final visibleText = visiblePageText(page);
+      final known = {
+        ...neuqPublishedTerms,
+        for (final term in catalog) term.name: term,
+      };
+      final grades = <Grade>[];
+      final terms = <String, Semester>{
+        for (final term in catalog) term.id: term,
+      };
+      final gpa = <String, double>{};
+      final attempts = <String, int>{};
+      var foundGradeGrid = false;
 
-  for (final table in page.querySelectorAll('table')) {
-    final rows = table.querySelectorAll('tr').where((row) {
-      final parent = row.parent;
-      return parent == table || parent?.parent == table;
-    }).toList();
-    final header = rows.indexWhere((row) {
-      final labels = _cells(row);
-      return labels.contains('课程名称') &&
-          labels.contains('学分') &&
-          labels.any(_gradeHeader.contains);
-    });
-    if (header == -1) continue;
-    foundGradeGrid = true;
-    final columns = _cells(rows[header]);
-    final courseCol = columns.indexOf('课程名称');
-    final creditCol = columns.indexOf('学分');
-    final scoreCol = columns.indexWhere(_gradeHeader.contains);
-    final termCol = columns.indexWhere({'学年学期', '学期', '开课学期'}.contains);
-    final yearCol = columns.indexWhere({'学年', '开课学年'}.contains);
-    final kindCols = columns.indexed
-        .where(
-          (column) => const {
-            '课程性质',
-            '课程类别',
-            '课程属性',
-            '课程类型',
-            '课程分类',
-            '课程模块',
-          }.contains(column.$2),
-        )
-        .map((column) => column.$1);
-    final codeCol = columns.indexWhere({'课程代码', '课程编号', '课程序号'}.contains);
-    final attemptCol = columns.indexWhere(
-      {'考试性质', '考试类型', '成绩类型', '修读方式'}.contains,
-    );
-    Semester? groupedTerm;
-    for (final row in rows.skip(header + 1)) {
-      final cells = _cells(row);
-      final text = cells.join(' ');
-      if (cells.isEmpty || _noGrades.hasMatch(text)) continue;
-      final label = _termIn(text);
-      final named = label == null ? null : known[label];
-      if (cells.length < columns.length ||
-          row.querySelector('td[colspan]') != null) {
-        if (label != null && named == null) {
-          throw const FormatException('教务成绩包含未知学期');
+      final tables = page.querySelectorAll('table');
+      log.tables = tables.length;
+      var pending = false;
+      for (final table in tables) {
+        final rows = table.querySelectorAll('tr').where((row) {
+          final parent = row.parent;
+          return parent == table || parent?.parent == table;
+        }).toList();
+        final header = rows.indexWhere((row) {
+          final labels = _cells(row);
+          final fields = {
+            if (labels.contains('课程名称')) DiagnosticField.course,
+            if (labels.contains('学分')) DiagnosticField.credit,
+            if (labels.any(_gradeHeader.contains)) DiagnosticField.score,
+          };
+          log.header(fields);
+          return labels.contains('课程名称') &&
+              labels.contains('学分') &&
+              labels.any(_gradeHeader.contains);
+        });
+        if (header == -1) {
+          if (rows.any((r) => _cells(r).contains('课程名称'))) {
+            log.invalid(
+              DiagnosticField.columns,
+              DiagnosticReason.missingHeader,
+            );
+          }
+          continue;
         }
-        groupedTerm = named ?? groupedTerm;
-        final points = _gpaValue(text, r'(?:学期|本学期)(?:平均)?(?:学分)?绩点');
-        if (points != null && groupedTerm != null) {
-          gpa[groupedTerm.id] = points;
-          terms[groupedTerm.id] = groupedTerm;
+        log.page = DiagnosticPage.gradeGrid;
+        foundGradeGrid = true;
+        final columns = _cells(rows[header]);
+        if (columns.where((c) => c == '课程名称').length != 1 ||
+            columns.where((c) => c == '学分').length != 1) {
+          log.invalid(DiagnosticField.columns, DiagnosticReason.duplicate);
         }
-        continue;
+        final courseCol = columns.indexOf('课程名称');
+        final creditCol = columns.indexOf('学分');
+        final scoreCol = columns.indexWhere(_gradeHeader.contains);
+        final termCol = columns.indexWhere({'学年学期', '学期', '开课学期'}.contains);
+        final yearCol = columns.indexWhere({'学年', '开课学年'}.contains);
+        final kindCols = columns.indexed
+            .where(
+              (column) => const {
+                '课程性质',
+                '课程类别',
+                '课程属性',
+                '课程类型',
+                '课程分类',
+                '课程模块',
+              }.contains(column.$2),
+            )
+            .map((column) => column.$1);
+        final codeCol = columns.indexWhere({'课程代码', '课程编号', '课程序号'}.contains);
+        final attemptCol = columns.indexWhere(
+          {'考试性质', '考试类型', '成绩类型', '修读方式'}.contains,
+        );
+        Semester? groupedTerm;
+        for (final (rowIndex, row) in rows.indexed.skip(header + 1)) {
+          log.row = rowIndex + 1;
+          final cells = _cells(row);
+          final text = cells.join(' ');
+          if (cells.isEmpty ||
+              (cells.length == 1 && _noGrades.hasMatch(text))) {
+            log.skipped++;
+            continue;
+          }
+          final label = _termIn(text);
+          final named = label == null ? null : known[label];
+          if (cells.length < columns.length ||
+              row.querySelector('td[colspan]') != null) {
+            if (label != null && named == null) {
+              log.invalid(
+                DiagnosticField.semester,
+                DiagnosticReason.unknownSemester,
+              );
+            }
+            if (row.querySelector('td[colspan]') == null ||
+                (named == null && !RegExp(r'学期.*绩点|^合计|^小计').hasMatch(text))) {
+              log.invalid(DiagnosticField.columns, DiagnosticReason.incomplete);
+            }
+            groupedTerm = named ?? groupedTerm;
+            if (named != null) terms[named.id] = named;
+            log.skipped++;
+            final points = _gpaValue(text, r'(?:学期|本学期)(?:平均)?(?:学分)?绩点');
+            if (points != null && groupedTerm != null) {
+              gpa[groupedTerm.id] = points;
+              terms[groupedTerm.id] = groupedTerm;
+            }
+            continue;
+          }
+          if (cells.length != columns.length) {
+            log.invalid(DiagnosticField.columns, DiagnosticReason.invalidRow);
+          }
+          final scoreText = cells[scoreCol];
+          final termLabel = termCol >= 0
+              ? _termIn(cells[termCol]) ??
+                    (yearCol >= 0
+                        ? neuqTermKey(cells[yearCol], cells[termCol])
+                        : null)
+              : label;
+          final term = termLabel == null
+              ? (termCol < 0 || cells[termCol].isEmpty ? groupedTerm : null)
+              : known[termLabel];
+          final credit = double.tryParse(cells[creditCol]);
+          if (term == null) {
+            log.invalid(
+              DiagnosticField.semester,
+              DiagnosticReason.unknownSemester,
+            );
+          }
+          if (credit == null || !credit.isFinite || credit < 0 || credit > 50) {
+            log.invalid(DiagnosticField.credit, DiagnosticReason.invalidNumber);
+          }
+          if (cells[courseCol].isEmpty) {
+            log.invalid(DiagnosticField.course, DiagnosticReason.missingField);
+          }
+          terms[term.id] = term;
+          if (const {
+            '待录入',
+            '未录入',
+            '未公布',
+            '尚未公布',
+            '',
+            '--',
+            '—',
+          }.contains(scoreText)) {
+            pending = true;
+            log.skipped++;
+            continue;
+          }
+          log.field = DiagnosticField.score;
+          log.reason = DiagnosticReason.invalidScore;
+          final (format, score) = _score(scoreText);
+          if (!score.isFinite || score < 0 || score > 100) {
+            log.invalid(DiagnosticField.score, DiagnosticReason.invalidScore);
+          }
+          log.reason = null;
+          log.field = null;
+          log.accepted++;
+          final signature = jsonEncode([
+            term.id,
+            codeCol < 0 ? cells[courseCol] : cells[codeCol],
+            attemptCol < 0 ? '' : cells[attemptCol],
+          ]);
+          final index = attempts.update(
+            signature,
+            (n) => n + 1,
+            ifAbsent: () => 1,
+          );
+          final id = const Uuid().v5(Namespace.url.value, '$signature#$index');
+          grades.add(
+            Grade(
+              id: 'school:$id',
+              semesterId: term.id,
+              name: cells[courseCol],
+              credit: credit,
+              score: score,
+              format: format,
+              kind: _kind(kindCols.map((index) => cells[index]).join(' ')),
+            ),
+          );
+        }
       }
-      final scoreText = cells[scoreCol];
-      if (const {'待录入', '未录入', '未公布', '', '--', '—'}.contains(scoreText)) {
-        continue;
+
+      if (!foundGradeGrid && !_noGrades.hasMatch(visibleText)) {
+        log.invalid(DiagnosticField.columns, DiagnosticReason.missingHeader);
       }
-      final termLabel = termCol >= 0
-          ? _termIn(cells[termCol]) ??
-                (yearCol >= 0
-                    ? neuqTermKey(cells[yearCol], cells[termCol])
-                    : null)
-          : label;
-      final term = termLabel == null ? groupedTerm : known[termLabel];
-      final credit = double.tryParse(cells[creditCol]);
-      if (term == null || credit == null || cells[courseCol].isEmpty) {
-        throw const FormatException('教务成绩缺少学期、课程名称或学分');
+      if (grades.isEmpty) {
+        log.page = pending
+            ? DiagnosticPage.unpublished
+            : foundGradeGrid
+            ? DiagnosticPage.emptyTable
+            : DiagnosticPage.explicitEmpty;
+        log.reason = pending
+            ? DiagnosticReason.unpublished
+            : foundGradeGrid
+            ? DiagnosticReason.noRecords
+            : DiagnosticReason.emptyMarker;
       }
-      final (format, score) = _score(scoreText);
-      final signature = jsonEncode([
-        term.id,
-        codeCol < 0 ? cells[courseCol] : cells[codeCol],
-        attemptCol < 0 ? '' : cells[attemptCol],
-      ]);
-      final index = attempts.update(signature, (n) => n + 1, ifAbsent: () => 1);
-      final id = const Uuid().v5(Namespace.url.value, '$signature#$index');
-      terms[term.id] = term;
-      grades.add(
-        Grade(
-          id: 'school:$id',
-          semesterId: term.id,
-          name: cells[courseCol],
-          credit: credit,
-          score: score,
-          format: format,
-          kind: _kind(kindCols.map((index) => cells[index]).join(' ')),
-        ),
+      final graded = {for (final grade in grades) grade.semesterId};
+      gpa.removeWhere((key, _) => !graded.contains(key));
+      return SchoolGradeBook(
+        terms.values.toList(),
+        grades,
+        semesterGpa: gpa,
+        cumulativeGpa: grades.isEmpty
+            ? null
+            : _gpaValue(visibleText, r'(?:累计|总|主修)(?:平均)?(?:学分)?绩点') ??
+                  _gpaValue(visibleText, r'(?:^|[\r\n])\s*平均学分绩点'),
       );
-    }
-  }
-
-  final visibleText = page.body?.text ?? '';
-  if (!foundGradeGrid || (grades.isEmpty && !_noGrades.hasMatch(visibleText))) {
-    throw const FormatException('无法识别完整的教务成绩表');
-  }
-  return SchoolGradeBook(
-    terms.values.toList(),
-    grades,
-    semesterGpa: gpa,
-    cumulativeGpa:
-        _gpaValue(visibleText, r'(?:累计|总|主修)(?:平均)?(?:学分)?绩点') ??
-        _gpaValue(visibleText, r'(?:^|[\r\n])\s*平均学分绩点'),
-  );
-}
+    });
 
 const _gradeHeader = {'总评成绩', '最终成绩', '成绩', '课程成绩', '总评'};
-final _noGrades = RegExp(r'暂无(?:成绩|记录|数据)|没有(?:成绩|记录|数据)|无(?:成绩|记录|数据)');
+final _noGrades = RegExp(
+  r'^(?:历史成绩|成绩查询|课程成绩)?\s*(?:当前|本学期|您)?(?:暂无|尚无|没有|无|未查询到|没有查询到)(?:任何|相关|课程)?(?:成绩(?:记录|数据)?|记录|数据)[。！!.]?$',
+);
 
 List<String> _cells(Element row) => [
   for (final cell in row.children)

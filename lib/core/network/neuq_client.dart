@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Cookie, HttpDate, HttpException;
+import 'dart:io'
+    show Cookie, HttpDate, HttpException, SocketException, HandshakeException;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -11,6 +12,7 @@ import 'package:http/http.dart' as http;
 import '../auth/neuq_cas_form.dart';
 import '../auth/neuq_login_protocol.dart';
 import '../diagnostics/diagnostics.dart';
+import 'visible_page.dart';
 
 enum SchoolSessionHealth { unknown, restoring, connected, expired, offline }
 
@@ -31,16 +33,22 @@ DiagnosticCode schoolFailureCode(Object error) => switch (error) {
   SchoolRequestFailure.sessionRejected => DiagnosticCode.sessionExpired,
   SchoolRequestFailure.cancelled => DiagnosticCode.recoveryCancelled,
   SchoolRequestFailure.unavailable => DiagnosticCode.unavailable,
-  SchoolRequestFailure.denied ||
-  SchoolRequestFailure.differentAccount ||
-  SchoolRequestFailure.invalidCredentials ||
-  SchoolRequestFailure.verificationRequired => DiagnosticCode.rejected,
-  SchoolRequestFailure.unsupportedLogin => DiagnosticCode.invalidData,
+  SchoolRequestFailure.notOpen ||
+  SchoolRequestFailure.denied => DiagnosticCode.rejected,
+  SchoolRequestFailure.differentAccount => DiagnosticCode.differentAccount,
+  SchoolRequestFailure.invalidCredentials => DiagnosticCode.invalidCredentials,
+  SchoolRequestFailure.verificationRequired =>
+    DiagnosticCode.verificationRequired,
+  SchoolRequestFailure.rateLimited => DiagnosticCode.rateLimited,
+  SchoolRequestFailure.timeout || TimeoutException() => DiagnosticCode.timeout,
+  SchoolRequestFailure.unsupportedLogin => DiagnosticCode.unsupportedLogin,
   FormatException() || TypeError() => DiagnosticCode.invalidData,
   _ => DiagnosticCode.unexpected,
 };
 
 enum SchoolRequestFailure implements Exception {
+  rateLimited('请求过于频繁，请稍后再试。'),
+  timeout('教务请求超时，请检查网络连接。'),
   expired('教务登录已过期，请重新连接。'),
   sessionRejected('教务会话暂时无法恢复，请稍后重试。'),
   differentAccount('请使用当前工作台对应的学校账号。'),
@@ -48,7 +56,8 @@ enum SchoolRequestFailure implements Exception {
   verificationRequired('学校要求额外验证，可在系统浏览器打开官方教务。'),
   unsupportedLogin('学校的登录流程暂不受支持，请在系统浏览器访问教务。'),
   unavailable('暂时无法连接学校系统，请检查网络后重试。'),
-  denied('学校暂未开放此访问，请稍后重试。'),
+  denied('学校限制访问，请稍后重试。'),
+  notOpen('教务暂未开放此查询。'),
   cancelled('教务连接操作已取消。');
 
   const SchoolRequestFailure(this.message);
@@ -122,6 +131,7 @@ class NeuqClient {
   DateTime? _lastForegroundCheck;
   DateTime? _accessBlockedUntil;
   SchoolRequestFailure? _renewalFailure;
+  SchoolRequestFailure _accessFailure = SchoolRequestFailure.denied;
   bool _schoolAccessDenied = false;
   int _temporaryFailures = 0;
   bool _manualRetryUsed = false;
@@ -161,7 +171,7 @@ class NeuqClient {
         if (subject != null) _publishFailure(subject, error, generation);
         rethrow;
       }
-    });
+    }, operationName: DiagnosticOperation.signIn);
   }
 
   Future<bool> recoverSession(
@@ -261,7 +271,19 @@ class NeuqClient {
       rejectedByRequest: true,
     );
     try {
-      return await operation(recovered);
+      final retry = current == null ? 0 : 1;
+      if (retry > 0) {
+        diagnostics.record(
+          DiagnosticModule.academics,
+          DiagnosticStage.request,
+          code: DiagnosticCode.retry,
+          metrics: {DiagnosticMetric.retry: retry},
+        );
+      }
+      return await runZoned(
+        () => operation(recovered),
+        zoneValues: {#academicRetry: retry},
+      );
     } on SchoolRequestFailure catch (error) {
       if (error != SchoolRequestFailure.expired) rethrow;
       _checkGeneration(generation);
@@ -402,10 +424,13 @@ class NeuqClient {
   bool get _accessBlocked => _accessBlockedUntil?.isAfter(_now()) == true;
 
   void _checkAccess() {
-    if (_accessBlocked) throw SchoolRequestFailure.denied;
+    if (_accessBlocked) throw _accessFailure;
   }
 
   void _protectAccess(int status, String? retryAfter) {
+    _accessFailure = status == 429
+        ? SchoolRequestFailure.rateLimited
+        : SchoolRequestFailure.denied;
     if (status == 403) _schoolAccessDenied = true;
     final now = _now();
     var until = now.add(_accessCooldown);
@@ -440,7 +465,8 @@ class NeuqClient {
       if (retryAfter == null) throw failure;
       if (!_now().isBefore(retryAfter)) return;
       if (trigger != SchoolRecoveryTrigger.manual ||
-          failure != SchoolRequestFailure.unavailable ||
+          (failure != SchoolRequestFailure.unavailable &&
+              failure != SchoolRequestFailure.timeout) ||
           _manualRetryUsed) {
         throw failure;
       }
@@ -453,7 +479,7 @@ class NeuqClient {
 
   void _deferRecovery(Object error) {
     switch (error) {
-      case SchoolRequestFailure.denied:
+      case SchoolRequestFailure.denied || SchoolRequestFailure.rateLimited:
         break;
       case SchoolRequestFailure.expired ||
           SchoolRequestFailure.differentAccount ||
@@ -462,13 +488,17 @@ class NeuqClient {
           SchoolRequestFailure.unsupportedLogin:
         _renewalFailure = error as SchoolRequestFailure;
         _retryAfter = null;
-      default:
+      case FormatException() || TypeError():
+        // A changed verification document does not justify another password submission.
+        _renewalFailure = SchoolRequestFailure.unsupportedLogin;
+        _retryAfter = _now().add(_accessCooldown);
+      case SchoolRequestFailure.unavailable ||
+          SchoolRequestFailure.timeout ||
+          SchoolRequestFailure.sessionRejected:
         final seconds = min(60, 5 << min(_temporaryFailures, 4));
         _temporaryFailures++;
         _retryAfter = _now().add(Duration(seconds: seconds));
-        _renewalFailure = error == SchoolRequestFailure.sessionRejected
-            ? SchoolRequestFailure.sessionRejected
-            : SchoolRequestFailure.unavailable;
+        _renewalFailure = error as SchoolRequestFailure;
     }
   }
 
@@ -498,17 +528,13 @@ class NeuqClient {
         SchoolRequestFailure.expired ||
         SchoolRequestFailure.sessionRejected ||
         SchoolRequestFailure.invalidCredentials ||
-        SchoolRequestFailure.verificationRequired ||
-        SchoolRequestFailure.unsupportedLogin ||
         SchoolRequestFailure.differentAccount => SchoolSessionHealth.expired,
-        SchoolRequestFailure.denied when _session != null && !_accessBlocked =>
-          SchoolSessionHealth.connected,
-        FormatException() || TypeError() =>
+        SchoolRequestFailure.unavailable ||
+        SchoolRequestFailure.timeout => SchoolSessionHealth.offline,
+        _ =>
           _status.health == SchoolSessionHealth.restoring
               ? SchoolSessionHealth.unknown
               : _status.health,
-        SchoolRequestFailure.cancelled => _status.health,
-        _ => SchoolSessionHealth.offline,
       }, generation);
 
   void _recordRecovery(SchoolRecoveryTrigger trigger, DiagnosticCode code) =>
@@ -564,16 +590,20 @@ class NeuqClient {
   Future<T> _queue<T>(
     Future<T> Function(int generation) operation, {
     bool cancelOnChange = true,
+    DiagnosticOperation operationName = DiagnosticOperation.recover,
   }) {
     final generation = _generation;
-    final result = _tail.then((_) async {
-      if (cancelOnChange) _checkGeneration(generation);
-      try {
-        return await operation(generation);
-      } finally {
+    final trace = DiagnosticTrace.current ?? DiagnosticTrace(operationName);
+    final result = _tail.then(
+      (_) => trace.run(() async {
         if (cancelOnChange) _checkGeneration(generation);
-      }
-    });
+        try {
+          return await operation(generation);
+        } finally {
+          if (cancelOnChange) _checkGeneration(generation);
+        }
+      }),
+    );
     _tail = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
@@ -742,33 +772,61 @@ class NeuqSession {
     final uri = page.requestUri(query);
     final response = await _send(
       uri,
+      academicPage: page,
       form: form,
       ajax: page.ajax,
       referer: schoolWebEntry,
     );
-    if (_redirects.contains(response.statusCode)) {
-      await response.stream.listen(null).cancel();
-      final target = _resolveFrom(uri, response.headers['location']);
-      if (target != null &&
-          (isAcademicCasLogin(target) || _isAcademicLogin(target))) {
-        throw SchoolRequestFailure.expired;
-      }
-      if (target != null &&
-          target.host == schoolIdentityHost &&
-          schoolNavigation(target) == SchoolNavigation.allow) {
-        throw SchoolRequestFailure.verificationRequired;
-      }
-      throw SchoolRequestFailure.unavailable;
-    }
     final body = await _body(response);
-    if (RegExp(
-      r'''type\s*=\s*["']?password\b''',
-      caseSensitive: false,
-    ).hasMatch(body)) {
-      _checkChallenge(html.parse(body));
-      throw SchoolRequestFailure.expired;
+    if (_noticePattern.hasMatch(body)) {
+      final doc = html.parse(body);
+      final text = visiblePageText(doc);
+      final login = doc
+          .querySelectorAll('form input[type="password"], form#casLoginForm')
+          .any(schoolElementVisible);
+      final failure = login
+          ? schoolCasChallenge(doc) != null
+                ? SchoolRequestFailure.verificationRequired
+                : SchoolRequestFailure.expired
+          : _noticeFailure(text);
+      if (failure != null) {
+        diagnostics.record(
+          DiagnosticModule.schoolAuth,
+          DiagnosticStage.decode,
+          request: _requests[response],
+          code: schoolFailureCode(failure),
+          page: switch (failure) {
+            SchoolRequestFailure.expired => DiagnosticPage.login,
+            SchoolRequestFailure.verificationRequired =>
+              DiagnosticPage.verification,
+            _ => DiagnosticPage.restricted,
+          },
+        );
+        throw failure;
+      }
     }
     return body;
+  }
+
+  static final _noticePattern = RegExp(
+    r'password|casLoginForm|无权访问|没有访问权限|访问受限|尚未开放|暂未开放|访问过于频繁|请求过于频繁|登录已过期|请重新登录|会话已失效|会话已过期',
+    caseSensitive: false,
+  );
+  static SchoolRequestFailure? _noticeFailure(String text) {
+    if (text.length > 200) return null;
+    if (RegExp('访问过于频繁|请求过于频繁').hasMatch(text)) {
+      return SchoolRequestFailure.rateLimited;
+    }
+    if (RegExp('尚未开放|暂未开放').hasMatch(text)) return SchoolRequestFailure.notOpen;
+    if (RegExp('无权访问|没有访问权限|访问受限').hasMatch(text)) {
+      return SchoolRequestFailure.denied;
+    }
+    if (RegExp(
+      r'^(?:系统提示|提示)?[：:\s]*(?:(?:您的?)?(?:登录已过期|会话已失效|会话已过期)[，,。！!\s]*(?:请重新登录)?|请重新登录)[。！!\s]*$',
+    ).hasMatch(text)) {
+      return SchoolRequestFailure.expired;
+    }
+    return null;
   }
 
   Future<({Uri uri, String body})> _navigate(
@@ -812,13 +870,14 @@ class NeuqSession {
       referer = null;
       form = null;
     }
-    throw SchoolRequestFailure.unavailable;
+    throw SchoolRequestFailure.unsupportedLogin;
   }
 
   Future<http.StreamedResponse> _send(
     Uri uri, {
     Map<String, String>? form,
     Uri? referer,
+    NeuqPage? academicPage,
     bool ajax = false,
     bool campusCardSignIn = false,
     bool protectAuthentication = false,
@@ -856,33 +915,139 @@ class NeuqSession {
           .map((entry) => '${entry.value.$1.name}=${entry.value.$1.value}')
           .join('; ');
     }
+    final info = DiagnosticRequest(
+      academicPage != null
+          ? DiagnosticEndpoint.values.byName(academicPage.name)
+          : campusCardSignIn
+          ? DiagnosticEndpoint.campusCard
+          : uri.host == schoolIdentityHost
+          ? DiagnosticEndpoint.cas
+          : DiagnosticEndpoint.landing,
+      method: form == null ? DiagnosticMethod.get : DiagnosticMethod.post,
+      retry: Zone.current[#academicRetry] as int? ?? 0,
+    );
+    final http.StreamedResponse response;
     try {
-      final response = await _http.send(request).timeout(_timeout);
+      response = await _http.send(request).timeout(_timeout);
+      info.received(response.statusCode, response.headers);
+      _requests[response] = info;
+      if (diagnostics.detailed) {
+        diagnostics.record(
+          DiagnosticModule.schoolAuth,
+          DiagnosticStage.headers,
+          level: DiagnosticSeverity.debug,
+          request: info,
+        );
+      }
+      if (response.statusCode != 200 &&
+          !_redirects.contains(response.statusCode)) {
+        final status = response.statusCode;
+        diagnostics.record(
+          DiagnosticModule.schoolAuth,
+          DiagnosticStage.headers,
+          request: info,
+          code: status == 429
+              ? DiagnosticCode.rateLimited
+              : status == 401
+              ? DiagnosticCode.sessionExpired
+              : status >= 500
+              ? DiagnosticCode.serverError
+              : DiagnosticCode.rejected,
+        );
+      }
       if (response.statusCode == 429 ||
           response.statusCode == 403 && protectAuthentication) {
         _protectAccess(response.statusCode, response.headers['retry-after']);
-        diagnostics.record(
-          DiagnosticModule.schoolAuth,
-          DiagnosticStage.request,
-          code: response.statusCode == 429
-              ? DiagnosticCode.rateLimited
-              : DiagnosticCode.rejected,
-          httpStatus: response.statusCode,
-        );
       }
       for (final header
           in response.headersSplitValues['set-cookie'] ?? const []) {
         _rememberCookie(uri, header, now);
       }
-      return response;
-    } catch (error) {
+    } catch (error, stack) {
+      _transportFailure(error, stack, info, DiagnosticStage.headers);
+    }
+    if (_redirects.contains(response.statusCode)) {
+      final target = _resolveFrom(uri, response.headers['location']);
+      final failure = academicPage == null
+          ? null
+          : _readRedirectFailure(uri, target);
+      final unexpected =
+          failure == SchoolRequestFailure.unsupportedLogin ||
+          failure == SchoolRequestFailure.unavailable;
       diagnostics.record(
         DiagnosticModule.schoolAuth,
-        DiagnosticStage.request,
-        error: error,
+        DiagnosticStage.redirect,
+        request: info,
+        level: unexpected ? DiagnosticSeverity.warn : DiagnosticSeverity.info,
+        code: failure == null
+            ? DiagnosticCode.completed
+            : schoolFailureCode(failure),
+        reason: unexpected ? DiagnosticReason.unexpectedRedirect : null,
+        page: switch (failure) {
+          SchoolRequestFailure.expired => DiagnosticPage.login,
+          SchoolRequestFailure.verificationRequired =>
+            DiagnosticPage.verification,
+          null
+              when target != null &&
+                  (isAcademicCasLogin(target) || _isAcademicLogin(target)) =>
+            DiagnosticPage.login,
+          _ =>
+            target == null ? DiagnosticPage.unknown : DiagnosticPage.redirect,
+        },
       );
-      throw SchoolRequestFailure.unavailable;
+      if (failure != null) {
+        await response.stream.listen(null).cancel();
+        throw failure;
+      }
     }
+    return response;
+  }
+
+  // Navigation and card sign-in handle their own redirects. Academic reads
+  // never follow Location or pass a redirect body to a data parser.
+  static SchoolRequestFailure _readRedirectFailure(Uri read, Uri? target) {
+    if (target == null) return SchoolRequestFailure.unavailable;
+    if (_isAcademicLogin(target) || isAcademicReadLogin(target, read)) {
+      return SchoolRequestFailure.expired;
+    }
+    if (target.host == schoolIdentityHost) {
+      return schoolNavigation(target) == SchoolNavigation.allow
+          ? SchoolRequestFailure.verificationRequired
+          : SchoolRequestFailure.unsupportedLogin;
+    }
+    return SchoolRequestFailure.unavailable;
+  }
+
+  final _requests = Expando<DiagnosticRequest>();
+  Never _transportFailure(
+    Object error,
+    StackTrace stack,
+    DiagnosticRequest info,
+    DiagnosticStage stage,
+  ) {
+    final failure = switch (error) {
+      TimeoutException() => SchoolRequestFailure.timeout,
+      SocketException() ||
+      HttpException() ||
+      HandshakeException() ||
+      http.ClientException() => SchoolRequestFailure.unavailable,
+      _ => error,
+    };
+    diagnostics.record(
+      DiagnosticModule.schoolAuth,
+      stage,
+      request: info,
+      error: error,
+      stack: stack,
+      code: error is TimeoutException
+          ? (stage == DiagnosticStage.headers
+                ? DiagnosticCode.responseTimeout
+                : DiagnosticCode.readIdleTimeout)
+          : error is SchoolRequestFailure
+          ? schoolFailureCode(error)
+          : null,
+    );
+    Error.throwWithStackTrace(failure, stack);
   }
 
   void _rememberCookie(Uri uri, String header, DateTime now) {
@@ -920,36 +1085,50 @@ class NeuqSession {
     if (status != 200) {
       await response.stream.listen(null).cancel();
       if (status == 401) throw SchoolRequestFailure.expired;
-      if (status == 403 || status == 429) throw SchoolRequestFailure.denied;
-      if (status >= 500) {
-        diagnostics.record(
-          DiagnosticModule.schoolAuth,
-          DiagnosticStage.request,
-          code: DiagnosticCode.serverError,
-          httpStatus: status,
-        );
-      }
-      throw SchoolRequestFailure.unavailable;
+      if (status == 403) throw SchoolRequestFailure.denied;
+      if (status == 429) throw SchoolRequestFailure.rateLimited;
+      if (status == 408 || status == 504) throw SchoolRequestFailure.timeout;
+      if (status >= 500) throw SchoolRequestFailure.unavailable;
+      throw const FormatException('无法识别教务响应状态');
     }
+    final info = _requests[response]!;
+    final bytes = BytesBuilder(copy: false);
     try {
-      final bytes = BytesBuilder(copy: false);
       await for (final chunk in response.stream.timeout(_timeout)) {
-        if (bytes.length + chunk.length > _maxBytes) {
-          throw SchoolRequestFailure.unavailable;
+        info.bytes += chunk.length;
+        if (info.bytes > _maxBytes) {
+          diagnostics.record(
+            DiagnosticModule.schoolAuth,
+            DiagnosticStage.body,
+            request: info,
+            code: DiagnosticCode.responseTooLarge,
+          );
+          throw const FormatException('教务响应过大');
         }
         bytes.add(chunk);
       }
-      return utf8.decode(bytes.takeBytes());
-    } catch (error) {
+    } catch (error, stack) {
+      _transportFailure(error, stack, info, DiagnosticStage.body);
+    }
+    try {
+      final body = utf8.decode(bytes.takeBytes());
       diagnostics.record(
         DiagnosticModule.schoolAuth,
-        error is FormatException
-            ? DiagnosticStage.decode
-            : DiagnosticStage.request,
-        error: error,
+        DiagnosticStage.body,
+        request: info,
+        level: DiagnosticSeverity.info,
       );
-      if (error is FormatException) rethrow;
-      throw SchoolRequestFailure.unavailable;
+      return body;
+    } on FormatException catch (error, stack) {
+      diagnostics.record(
+        DiagnosticModule.schoolAuth,
+        DiagnosticStage.decode,
+        request: info,
+        error: error,
+        stack: stack,
+        reason: DiagnosticReason.invalidEncoding,
+      );
+      rethrow;
     }
   }
 

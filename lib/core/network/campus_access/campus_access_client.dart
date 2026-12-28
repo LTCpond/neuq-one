@@ -141,7 +141,15 @@ class CampusAccessClient {
     CampusResourceId id, {
     CampusAccessUse? use,
     CampusCancellation? cancellation,
-  }) async {
+  }) =>
+      DiagnosticTrace(DiagnosticOperation.campusAccess)
+          .run(() => _read(id, use, cancellation));
+
+  Future<CampusAccessResult> _read(
+    CampusResourceId id,
+    CampusAccessUse? use,
+    CampusCancellation? cancellation,
+  ) async {
     final resource = _resources[id];
     if (resource == null) throw CampusAccessFailure.unsupported;
     final foreground = _foreground;
@@ -343,8 +351,12 @@ class CampusAccessClient {
     final watch = Stopwatch()..start();
     int? status;
     CampusAccessFailure? failure;
+    final info = DiagnosticRequest(null);
     try {
-      return await read((value) => status = value);
+      final result = await read((value) => status = value);
+      info.received(result.status, result.headers);
+      info.bytes = result.bytes.length;
+      return result;
     } catch (error) {
       failure = classifyCampusError(error);
       throw failure;
@@ -359,6 +371,7 @@ class CampusAccessClient {
         route: route,
         elapsedMs: watch.elapsedMilliseconds,
         httpStatus: status,
+        request: info,
         code: failure == null
             ? DiagnosticCode.completed
             : campusFailureCode(failure),

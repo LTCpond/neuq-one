@@ -321,6 +321,8 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
                   building.status == ClassroomBuildingStatus.unavailable)
                 Text('此楼栋所选日期的时段数据均不可用', style: caption),
               if (state.isLoading) Text('正在更新空教室数据', style: caption),
+              if (state.failure case final failure?)
+                Text(failure.publicLabel, style: caption),
               if (state.refreshFailed && state.snapshot != null)
                 Text(
                   updated != null
@@ -351,7 +353,7 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
               else
                 StatePanel(
                   '空教室数据暂不可用',
-                  '所选日期和楼栋暂无可用数据，请稍后重试。',
+                  state.refreshFailed ? '请稍后重试。' : '所选日期和楼栋暂无可用数据，请稍后重试。',
                   icon: Icons.meeting_room_outlined,
                   action: OutlinedButton(
                     onPressed: refresh,

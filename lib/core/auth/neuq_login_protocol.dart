@@ -47,7 +47,7 @@ SchoolNavigation schoolNavigation(Uri uri) {
       : SchoolNavigation.block;
 }
 
-bool _validService(Uri uri) {
+bool _validService(Uri uri, {String? requestedPath}) {
   try {
     final values = uri.queryParametersAll['service'];
     if (values == null) return true;
@@ -59,10 +59,11 @@ bool _validService(Uri uri) {
         target.host == schoolAcademicHost &&
         (target.scheme == 'https' && target.port == 443 ||
             target.scheme == 'http' && target.port == 80) &&
-        const {
-          '/eams/home.action',
-          '/eams/homeExt.action',
-        }.contains(_path(target));
+        (_path(target) == requestedPath ||
+            const {
+              '/eams/home.action',
+              '/eams/homeExt.action',
+            }.contains(_path(target)));
   } on FormatException {
     return false;
   }
@@ -94,6 +95,13 @@ bool isAcademicCasLogin(Uri uri) =>
     uri.host == schoolIdentityHost &&
     _path(uri) == '/authserver/login' &&
     schoolNavigation(uri) != SchoolNavigation.block;
+
+/// CAS may name the interrupted read as its service. This only signals expiry.
+/// Recovery still starts at [schoolWebEntry] and never follows this URL.
+bool isAcademicReadLogin(Uri uri, Uri request) =>
+    isAcademicDocument(request) &&
+    isAcademicCasLogin(uri.replace(query: '')) &&
+    _validService(uri, requestedPath: _path(request));
 
 Uri? academicSessionAddress(Uri uri) {
   if (!isAcademicCasLogin(uri)) return academicReadAddress(uri);

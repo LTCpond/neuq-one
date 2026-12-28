@@ -1,3 +1,5 @@
+import '../../../core/network/data_failure.dart';
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -132,8 +134,15 @@ class _MailboxState extends State<_Mailbox> {
         _folder = result.folder;
         _folders = result.folders;
       });
-    } catch (_) {
-      if (mounted) setState(() => _error = '无法同步邮件，请检查网络或重新连接邮箱。');
+    } catch (error) {
+      final failure = DataFailure.of(error);
+      if (mounted) {
+        setState(
+          () => _error = failure == DataFailure.unexpected
+              ? '无法同步邮件，请检查邮箱设置。'
+              : failure.publicLabel,
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

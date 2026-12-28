@@ -1,3 +1,8 @@
+import 'package:drift/native.dart';
+import 'package:neuq_one/core/database/app_database.dart';
+import 'package:neuq_one/core/database/school_data.dart';
+import 'package:neuq_one/core/diagnostics/diagnostics.dart';
+
 import 'dart:convert';
 import 'dart:async';
 
@@ -59,6 +64,80 @@ void main() {
   });
 
   tearDown(() => client.dispose());
+
+  test(
+    'a timeout, restricted page and changed page never trigger login',
+    () async {
+      remembered = _account;
+      await client.signIn(_account, onVerified: (_) async {});
+      school.intercept = (_) async => throw TimeoutException('private');
+      await expectLater(readGrades(), throwsA(SchoolRequestFailure.timeout));
+      school.intercept = (_) async => http.Response(
+        '无权访问',
+        200,
+        headers: {'content-type': 'text/html;charset=utf-8'},
+      );
+      await expectLater(readGrades(), throwsA(SchoolRequestFailure.denied));
+      school.intercept = (_) async => http.Response(
+        '<script>var x=\'type="password"\'</script><p>layout changed</p>',
+        200,
+      );
+      await expectLater(
+        NeuqSchoolDataSource(client, _subject).fetchPlanCompletion(),
+        throwsFormatException,
+      );
+      expect(school.loginAttempts, 1);
+    },
+  );
+  test(
+    'plan operation has one trace from transport to the rendered state',
+    () async {
+      await client.signIn(_account, onVerified: (_) async {});
+      school.intercept = (_) async => http.Response(
+        planCompletionHtml,
+        200,
+        headers: {'content-type': 'text/html;charset=utf-8'},
+      );
+      diagnostics.clear();
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final traces = SchoolTraces();
+      final repo = SchoolDataRepository(db, traces);
+      await repo.refresh(
+        SchoolDataSet.planCompletion,
+        NeuqSchoolDataSource(client, _subject),
+      );
+      final data = await repo.watchPlanCompletion().first;
+      traces.render(
+        SchoolDataSet.planCompletion,
+        const AsyncData<void>(null),
+        count: data!.data.groups.length,
+      );
+      final events = diagnostics.entries;
+      expect(events.map((e) => e.traceId).toSet(), hasLength(1));
+      expect(
+        events.map((e) => e.stage),
+        containsAll([
+          DiagnosticStage.sync,
+          DiagnosticStage.body,
+          DiagnosticStage.parse,
+          DiagnosticStage.write,
+          DiagnosticStage.read,
+          DiagnosticStage.render,
+        ]),
+      );
+      final response = events.firstWhere(
+        (e) => e.stage == DiagnosticStage.body,
+      );
+      expect(response.requestId, isNotNull);
+      expect(response.httpStatus, 200);
+      expect(response.metrics[DiagnosticMetric.bytes], greaterThan(0));
+      expect(
+        events.map((e) => e.line).join(),
+        isNot(contains(planFixtureStudent)),
+      );
+    },
+  );
 
   test(
     'plan completion uses the signed-in academic session and AJAX GET',
@@ -125,6 +204,94 @@ void main() {
       SchoolSessionHealth.restoring,
       SchoolSessionHealth.connected,
     ]);
+  });
+
+  test(
+    'a schedule CAS return URL triggers one retry via the fixed entry',
+    () async {
+      await client.signIn(_account, onVerified: (_) async {});
+      final schedule = NeuqPage.schedule.requestUri();
+      final login = Uri.https(schoolIdentityHost, '/authserver/login', {
+        'service': schedule.replace(scheme: 'http').toString(),
+      });
+      expect(academicSessionAddress(login), isNull);
+      final requests = <Uri>[];
+      school.intercept = (request) async {
+        requests.add(request.url);
+        if (request.url != schedule) return null;
+        expect(request.method, 'POST');
+        if (requests.length == 1) {
+          return http.Response(
+            '',
+            302,
+            headers: {'location': login.toString()},
+          );
+        }
+        return http.Response('schedule data', 200);
+      };
+      diagnostics.clear();
+      expect(
+        await client.read(
+          _subject,
+          (session) =>
+              session.request(NeuqPage.schedule, form: {'ignoreHead': '1'}),
+        ),
+        'schedule data',
+      );
+      expect(requests, [schedule, schoolWebEntry, schedule]);
+      expect(school.loginAttempts, 1);
+      final event = diagnostics.entries.singleWhere(
+        (e) => e.stage == DiagnosticStage.redirect,
+      );
+      expect(event.page, DiagnosticPage.login);
+      expect(event.code, DiagnosticCode.sessionExpired);
+    },
+  );
+
+  test('unrecognized redirects and verification never submit credentials', () async {
+    remembered = _account;
+    await client.signIn(_account, onVerified: (_) async {});
+    final checks = school.landingRequests;
+    final redirects = [
+      ('https://outside.example/', SchoolRequestFailure.unavailable),
+      (null, SchoolRequestFailure.unavailable),
+      (
+        'https://$schoolIdentityHost/authserver/login?service=https://outside.example/',
+        SchoolRequestFailure.unsupportedLogin,
+      ),
+      (
+        'https://$schoolIdentityHost/authserver/login?service=${NeuqPage.schedule.requestUri()}',
+        SchoolRequestFailure.unsupportedLogin,
+      ),
+      (
+        '$_cas&service=${NeuqPage.grades.requestUri()}',
+        SchoolRequestFailure.unsupportedLogin,
+      ),
+      (
+        'https://$schoolIdentityHost/authserver/verify',
+        SchoolRequestFailure.verificationRequired,
+      ),
+    ];
+    for (final (location, failure) in redirects) {
+      school.intercept = (_) async =>
+          http.Response('', 302, headers: {'location': ?location});
+      diagnostics.clear();
+      await expectLater(readGrades(), throwsA(failure));
+      final event = diagnostics.entries.singleWhere(
+        (e) => e.stage == DiagnosticStage.redirect,
+      );
+      expect(
+        event.page == DiagnosticPage.verification,
+        failure == SchoolRequestFailure.verificationRequired,
+      );
+      expect(
+        diagnostics.entries.map((e) => e.code),
+        isNot(contains(DiagnosticCode.invalidData)),
+      );
+    }
+    expect(school.landingRequests, checks);
+    expect(school.loginAttempts, 1);
+    expect(school.gradeRequests, redirects.length);
   });
 
   test(
@@ -330,16 +497,16 @@ void main() {
       remembered = _account;
       school.intercept = (_) async =>
           http.Response('', 429, headers: {'retry-after': '600'});
-      await expectLater(recover(), throwsA(SchoolRequestFailure.denied));
+      await expectLater(recover(), throwsA(SchoolRequestFailure.rateLimited));
       school.intercept = null;
       now = now.add(const Duration(minutes: 5));
       await expectLater(
         recover(SchoolRecoveryTrigger.manual),
-        throwsA(SchoolRequestFailure.denied),
+        throwsA(SchoolRequestFailure.rateLimited),
       );
       await expectLater(
         client.signIn(_account, onVerified: (_) async {}),
-        throwsA(SchoolRequestFailure.denied),
+        throwsA(SchoolRequestFailure.rateLimited),
       );
       expect(school.landingRequests, 1);
       now = now.add(const Duration(minutes: 5));

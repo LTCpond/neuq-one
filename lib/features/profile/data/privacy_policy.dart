@@ -103,13 +103,20 @@ const privacyPolicyBlocks = <PrivacyPolicyBlock>[
   PrivacyPolicyBlock('请注意，桌面小组件和系统通知可能在设备桌面或锁屏界面展示相关信息，您可以根据个人隐私需求调整系统设置。'),
 
   PrivacyPolicyBlock('六、诊断信息', PrivacyPolicyBlockStyle.section),
-  PrivacyPolicyBlock('为帮助排查应用运行过程中出现的问题，本应用可能在本次运行的内存中记录必要的诊断信息，例如：'),
+  PrivacyPolicyBlock(
+    '为帮助排查应用运行过程中出现的问题，本应用仅在本机保存最近 7 天的诊断记录，最多占用 10 MB。记录可能包含以下信息。',
+  ),
   PrivacyPolicyBlock('功能模块与操作阶段；', PrivacyPolicyBlockStyle.bullet),
   PrivacyPolicyBlock('请求耗时及网络状态；', PrivacyPolicyBlockStyle.bullet),
   PrivacyPolicyBlock('HTTP 状态码；', PrivacyPolicyBlockStyle.bullet),
-  PrivacyPolicyBlock('异常类型及错误分类。', PrivacyPolicyBlockStyle.bullet),
+  PrivacyPolicyBlock(
+    '随机跟踪标识、记录数量、错误分类和脱敏的应用代码位置。',
+    PrivacyPolicyBlockStyle.bullet,
+  ),
   PrivacyPolicyBlock('诊断记录不包含您的学校账号密码、认证凭据或个人学业数据正文。'),
-  PrivacyPolicyBlock('本应用不会自动上传诊断信息。您可以自主查看、清除或复制相关记录，并自行决定是否将其提供给项目维护者。'),
+  PrivacyPolicyBlock(
+    '本应用不会自动上传诊断信息。您可以自主查看、清除、复制或导出相关记录（导出报告包含应用版本、系统版本及设备型号），并自行决定是否将其提供给项目维护者。',
+  ),
   PrivacyPolicyBlock('提交问题反馈、日志或截图前，请注意移除其中可能包含的个人信息。'),
 
   PrivacyPolicyBlock('七、广告与行为追踪', PrivacyPolicyBlockStyle.section),

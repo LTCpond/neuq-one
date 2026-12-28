@@ -77,6 +77,9 @@ class MainActivity : FlutterActivity() {
                     val version = packageManager.getPackageInfo(packageName, 0).versionName
                     result.success(version)
                 }
+                "getDiagnosticEnvironment" -> result.success(
+                    mapOf("system" to Build.VERSION.RELEASE, "model" to Build.MODEL)
+                )
                 "getSupportedAbis" -> result.success(Build.SUPPORTED_ABIS.toList())
                 else -> result.notImplemented()
             }

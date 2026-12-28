@@ -1,3 +1,5 @@
+import '../network/data_failure.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -89,11 +91,13 @@ class DataPanel<T> extends StatelessWidget {
     required this.value,
     required this.builder,
     required this.retry,
+    this.local = true,
   });
 
   final AsyncValue<T> value;
   final Widget Function(T) builder;
   final VoidCallback retry;
+  final bool local;
 
   @override
   Widget build(BuildContext context) {
@@ -111,7 +115,7 @@ class DataPanel<T> extends StatelessWidget {
         ],
       ),
       error: (error, stack) => StatePanel(
-        '暂时无法读取数据',
+        local ? DataFailure.cacheRead.label : DataFailure.of(error).publicLabel,
         '请重试。本地已有数据会保留。',
         icon: Icons.error_outline,
         action: OutlinedButton(onPressed: retry, child: const Text('重试')),

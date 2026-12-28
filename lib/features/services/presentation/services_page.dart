@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/auth/school_auth.dart';
+import '../../../core/time/campus_clock.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/liquid_glass.dart';
@@ -19,11 +20,25 @@ class ServicesPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // The indexed stack keeps this page mounted while other tabs are visible.
+    AsyncValue<CampusCardRefreshStatus?>? refresh;
     if (TickerMode.valuesOf(context).enabled &&
         ModalRoute.isCurrentOf(context) == true) {
-      ref.watch(campusCardRefreshProvider);
+      refresh = ref.watch(campusCardRefreshProvider);
     }
-    final balance = ref.watch(campusCardBalanceProvider).value;
+    final cached = ref.watch(campusCardBalanceProvider);
+    final balance = cached.value;
+    final issue = cached.hasError
+        ? '本地数据读取失败'
+        : switch (refresh?.value) {
+            CampusCardRefreshStatus.network => '请检查网络连接',
+            CampusCardRefreshStatus.timeout => '校园卡请求超时',
+            CampusCardRefreshStatus.account => '校园卡账号不一致',
+            CampusCardRefreshStatus.parse => '无法解析校园卡余额',
+            CampusCardRefreshStatus.cacheWrite => '本地数据保存失败',
+            CampusCardRefreshStatus.signInRequired => '请重新登录校园卡',
+            CampusCardRefreshStatus.unavailable => '校园卡暂不可用',
+            _ => null,
+          };
     final signedIn = ref.watch(
       schoolSessionProvider.select(
         (session) => session.asData?.value?.subject != null,
@@ -176,6 +191,18 @@ class ServicesPage extends ConsumerWidget {
                 );
               },
             ),
+            if (issue != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  [
+                    issue,
+                    if (balance != null)
+                      '上次同步 ${campusDateTimeLabel(balance.readAt)}',
+                  ].join(' · '),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             const SizedBox(height: 20),
             if (window.hasRail) ...[
               LayoutBuilder(

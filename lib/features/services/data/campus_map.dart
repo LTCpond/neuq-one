@@ -1,3 +1,5 @@
+import '../../../core/network/data_failure.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -28,12 +30,14 @@ class CampusMap {
     this.validators,
     this.updatedAt,
     this.isOffline = false,
+    this.failure,
   });
 
   final Uint8List bytes;
   final PublicDataValidators? validators;
   final DateTime? updatedAt;
   final bool isOffline;
+  final DataFailure? failure;
 }
 
 class CampusMapRepository {
@@ -73,42 +77,72 @@ class CampusMapRepository {
 
   Stream<CampusMap> load() async* {
     final version = _writes.version;
-    final cached = await readCached();
+    final trace = DiagnosticTrace(DiagnosticOperation.campusMap);
+    var damaged = false;
+    final cached = await trace.run(
+      () => readCached(onFailure: () => damaged = true),
+    );
+    diagnostics.record(
+      DiagnosticModule.campusMap,
+      DiagnosticStage.read,
+      trace: trace,
+      level: DiagnosticSeverity.info,
+      code: damaged
+          ? DiagnosticCode.cacheRead
+          : cached == null
+          ? DiagnosticCode.cacheMiss
+          : DiagnosticCode.cacheHit,
+    );
     if (!_writes.current(version)) return;
     if (cached != null) yield cached;
     try {
       if (!_writes.current(version)) return;
-      final updated = await refresh(cached);
+      final updated = await trace.run(() => refresh(cached));
       if (_writes.current(version) && !identical(updated, cached)) {
         yield updated;
       }
-    } on PublicDataException {
-      if (cached == null) rethrow;
+    } on PublicDataException catch (error) {
+      if (cached == null) {
+        if (damaged) throw DataFailure.cacheRead;
+        rethrow;
+      }
+      diagnostics.record(
+        DiagnosticModule.campusMap,
+        DiagnosticStage.read,
+        trace: trace,
+        code: DiagnosticCode.retained,
+        error: error,
+      );
       if (_writes.current(version)) {
         yield CampusMap(
           cached.bytes,
           validators: cached.validators,
           updatedAt: cached.updatedAt,
           isOffline: true,
+          failure: DataFailure.of(error),
         );
       }
     }
   }
 
-  Future<CampusMap?> readCached() async {
+  Future<CampusMap?> readCached({void Function()? onFailure}) async {
     try {
       final file = File.fromUri((await _directory()).uri.resolve(_fileName));
       if (!await file.exists()) return null;
-      if (await file.length() > _maxBytes + _maxHeaderBytes) return null;
+      if (await file.length() > _maxBytes + _maxHeaderBytes) {
+        throw const FormatException();
+      }
       final entry = await file.readAsBytes();
       final separator = entry.indexOf(0x0a);
-      if (separator < 0 || separator >= _maxHeaderBytes) return null;
+      if (separator < 0 || separator >= _maxHeaderBytes) {
+        throw const FormatException();
+      }
       final header = jsonDecode(
         utf8.decode(entry.sublist(0, separator)),
       ) as Map<String, dynamic>;
       final bytes = Uint8List.sublistView(entry, separator + 1);
       final isPng = _isPng(bytes);
-      if (!isPng && !_isLegacyWebP(bytes)) return null;
+      if (!isPng && !_isLegacyWebP(bytes)) throw const FormatException();
       await _validateImage(bytes);
       final legacyOrigin = Uri.tryParse(header['origin'] as String? ?? '');
       final resource = header['resource'] is String
@@ -129,10 +163,13 @@ class CampusMapRepository {
             DateTime.tryParse(header['updatedAt'] as String? ?? '') ??
             await file.lastModified(),
       );
-    } catch (error) {
+    } catch (error, stack) {
+      onFailure?.call();
       diagnostics.record(
         DiagnosticModule.cache,
         DiagnosticStage.read,
+        stack: stack,
+        code: DiagnosticCode.cacheRead,
         error: error,
       );
       return null;

@@ -41,6 +41,13 @@ import UserNotifications
     )
     appVersion.setMethodCallHandler { call, result in
       switch call.method {
+      case "getDiagnosticEnvironment":
+        var system = utsname()
+        uname(&system)
+        let machine = withUnsafeBytes(of: &system.machine) {
+          String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        result(["system": UIDevice.current.systemVersion, "model": machine])
       case "getVersion":
         result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString"))
       default:

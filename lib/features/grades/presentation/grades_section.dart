@@ -45,6 +45,7 @@ class GradesSection extends ConsumerWidget {
       ),
     );
     final cache = ref.watch(schoolGradesCacheProvider);
+    final schoolTerms = ref.watch(schoolTimetableCacheProvider);
     final gradeBook = cache.value?.data;
     final grades = ref.watch(gradesProvider);
     final fromSchool = term != null && isSchoolRecord(term.id);
@@ -74,41 +75,69 @@ class GradesSection extends ConsumerWidget {
         semesters.isNotEmpty &&
         terms.hasValue &&
         grades.hasValue;
+    final failed =
+        cache.hasError ||
+        schoolTerms.hasError ||
+        grades.hasError ||
+        terms.hasError;
+    final waiting =
+        sourceReady &&
+        (cache.isLoading || schoolTerms.isLoading || refresh.isLoading);
+    final unconfirmed =
+        sourceReady &&
+        gradeBook == null &&
+        (waiting || refresh.hasError || cache.hasError);
+    ref
+        .watch(schoolTracesProvider)
+        .render(
+          SchoolDataSet.grades,
+          refresh,
+          cacheError: failed,
+          loading: waiting,
+          count: rows.length,
+          selected: term?.id,
+          termStart: term?.start,
+        );
     final syncStatus = SchoolSyncStatus(
       available: sourceReady,
       refresh: refresh,
       syncedAt: cache.value?.syncedAt,
       label: '教务成绩刷新',
       restoring: restoring,
-      cacheError: cache.hasError,
+      cacheError: cache.hasError || schoolTerms.hasError,
       compactSuccessLabel: '教务成绩 · 已同步',
       reconnect: const SchoolReconnectButton(),
     );
-    final overview = [
-      const CampusSectionHeading('学业概览'),
-      const SizedBox(height: 7),
-      _SummaryCard(
-        summary: GradeSummary(rows, scale),
-        scale: scale,
-        fromSchool: fromSchool,
-        allSemesters: selection.allSemesters,
-        semesterGpa: gradeBook?.semesterGpa[term?.id],
-        cumulativeGpa: gradeBook?.cumulativeGpa,
-        stacked: window.hasPanes,
-        semesterGpaTrend: [
-          if (selection.allSemesters)
-            for (final semester in semesters.reversed)
-              (
-                semester: semester,
-                gpa:
-                    gradeBook?.semesterGpa[semester.id] ??
-                    GradeSummary(
-                      gradesBySemester[semester.id] ?? const [],
-                      scale,
-                    ).gpa,
-              ),
-        ],
-      ),
+    final overview = <Widget>[
+      if (rows.isNotEmpty) ...[
+        const CampusSectionHeading('学业概览'),
+        const SizedBox(height: 7),
+        _SummaryCard(
+          summary: GradeSummary(rows, scale),
+          scale: scale,
+          fromSchool: fromSchool,
+          allSemesters: selection.allSemesters,
+          semesterGpa: gradeBook?.semesterGpa[term?.id],
+          cumulativeGpa: gradeBook?.grades.isNotEmpty == true
+              ? gradeBook?.cumulativeGpa
+              : null,
+          stacked: window.hasPanes,
+          semesterGpaTrend: [
+            if (selection.allSemesters)
+              for (final semester in semesters.reversed)
+                if (gradesBySemester.containsKey(semester.id))
+                  (
+                    semester: semester,
+                    gpa:
+                        gradeBook?.semesterGpa[semester.id] ??
+                        GradeSummary(
+                          gradesBySemester[semester.id] ?? const [],
+                          scale,
+                        ).gpa,
+                  ),
+          ],
+        ),
+      ],
     ];
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return CampusPanes(
@@ -136,7 +165,17 @@ class GradesSection extends ConsumerWidget {
           DataPanel(
             value: terms,
             retry: () => ref.invalidate(timetableStreamProvider),
-            builder: (_) => semesters.isEmpty
+            builder: (_) => semesters.isEmpty && sourceReady
+                ? waiting
+                      ? const LinearProgressIndicator()
+                      : failed || refresh.hasError
+                      ? const SizedBox.shrink()
+                      : const StatePanel(
+                          '暂无成绩',
+                          '教务尚未返回学期信息。',
+                          icon: Icons.school_outlined,
+                        )
+                : semesters.isEmpty
                 ? StatePanel(
                     '先创建一个学期',
                     '课表和成绩共享学期设置。',
@@ -161,7 +200,14 @@ class GradesSection extends ConsumerWidget {
                         ],
                         const CampusSectionHeading('课程成绩'),
                         const SizedBox(height: 8),
-                        if (rows.isEmpty)
+                        if (rows.isEmpty &&
+                            unconfirmed &&
+                            (fromSchool || selection.allSemesters))
+                          if (waiting)
+                            const LinearProgressIndicator()
+                          else
+                            const SizedBox.shrink()
+                        else if (rows.isEmpty)
                           StatePanel(
                             selection.allSemesters ? '暂无成绩' : '此学期暂无成绩',
                             switch ((selection.allSemesters, fromSchool)) {

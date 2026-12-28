@@ -140,10 +140,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           admissionYear: admissionYear,
           onReconnect:
               !_busy &&
-                  (status == SchoolConnection.restoring ||
-                      status == SchoolConnection.expired ||
-                      status == SchoolConnection.offline ||
-                      status == SchoolConnection.unknown)
+                  (status == SchoolConnection.expired ||
+                      status == SchoolConnection.offline)
               ? const SchoolReconnectButton()
               : null,
           loginAction: !_busy && status == SchoolConnection.disconnected

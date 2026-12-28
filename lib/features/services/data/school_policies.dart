@@ -1,3 +1,5 @@
+import '../../../core/network/data_failure.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -58,11 +60,13 @@ class SchoolPolicyCatalog {
     this.policies, {
     this.updatedAt,
     this.isOffline = false,
+    this.failure,
   });
 
   final List<SchoolPolicy> policies;
   final DateTime? updatedAt;
   final bool isOffline;
+  final DataFailure? failure;
 }
 
 typedef _CatalogCache = ({
@@ -99,15 +103,36 @@ class SchoolPolicyRepository {
 
   Stream<SchoolPolicyCatalog> loadCatalog() async* {
     final version = _writes.version;
-    final cached =
-        await _readCatalog(_catalogCache) ?? await _readCatalog(_index);
+    final trace = DiagnosticTrace(DiagnosticOperation.policies);
+    var damaged = false;
+    void onFailure() {
+      damaged = true;
+    }
+
+    final cached = await trace.run(
+      () async =>
+          await _readCatalog(_catalogCache, onFailure) ??
+          await _readCatalog(_index, onFailure),
+    );
+    diagnostics.record(
+      DiagnosticModule.policies,
+      DiagnosticStage.read,
+      trace: trace,
+      level: DiagnosticSeverity.info,
+      code: damaged
+          ? DiagnosticCode.cacheRead
+          : cached == null
+          ? DiagnosticCode.cacheMiss
+          : DiagnosticCode.cacheHit,
+    );
     if (!_writes.current(version)) return;
     final catalog = cached?.catalog;
     if (catalog != null) yield catalog;
 
     try {
       if (!_writes.current(version)) return;
-      final pending = _inFlightCatalog ??= _refreshCatalog(cached, version)
+      final pending = _inFlightCatalog ??= trace
+          .run(() => _refreshCatalog(cached, version))
           .whenComplete(() {
             if (_writes.current(version)) _inFlightCatalog = null;
           });
@@ -115,13 +140,24 @@ class SchoolPolicyRepository {
       if (_writes.current(version) && !identical(updated, catalog)) {
         yield updated;
       }
-    } on PublicDataException {
-      if (catalog == null) rethrow;
+    } on PublicDataException catch (error) {
+      if (catalog == null) {
+        if (damaged) throw DataFailure.cacheRead;
+        rethrow;
+      }
+      diagnostics.record(
+        DiagnosticModule.policies,
+        DiagnosticStage.read,
+        trace: trace,
+        code: DiagnosticCode.retained,
+        error: error,
+      );
       if (_writes.current(version)) {
         yield SchoolPolicyCatalog(
           catalog.policies,
           updatedAt: catalog.updatedAt,
           isOffline: true,
+          failure: DataFailure.of(error),
         );
       }
     }
@@ -169,11 +205,15 @@ class SchoolPolicyRepository {
     return catalog;
   }
 
-  Future<_CatalogCache?> _readCatalog(String filename) async {
+  Future<_CatalogCache?> _readCatalog(
+    String filename,
+    void Function() onFailure,
+  ) async {
     final hasMetadata = filename == _catalogCache;
     final entry = await _read(
       filename,
       _maxIndexBytes + (hasMetadata ? _maxHeaderBytes : 0),
+      onFailure,
     );
     if (entry == null) return null;
     try {
@@ -186,7 +226,7 @@ class SchoolPolicyRepository {
           : jsonDecode(utf8.decode(entry.sublist(0, separator)))
                 as Map<String, dynamic>;
       final bytes = Uint8List.sublistView(entry, separator + 1);
-      if (bytes.length > _maxIndexBytes) return null;
+      if (bytes.length > _maxIndexBytes) throw const FormatException();
       final resource = Uri.tryParse(header['resource'] as String? ?? '');
       final validators = resource != null && resource.hasAuthority
           ? PublicDataValidators(
@@ -205,10 +245,13 @@ class SchoolPolicyRepository {
         catalog: SchoolPolicyCatalog(policies, updatedAt: updatedAt),
         validators: validators,
       );
-    } catch (error) {
+    } catch (error, stack) {
+      onFailure();
       diagnostics.record(
         DiagnosticModule.cache,
         DiagnosticStage.decode,
+        stack: stack,
+        code: DiagnosticCode.cacheRead,
         error: error,
       );
       return null;
@@ -293,12 +336,18 @@ class SchoolPolicyRepository {
   Future<Directory> _cacheDirectory() async =>
       Directory.fromUri((await _directory()).uri.resolve('school-policies/'));
 
-  Future<Uint8List?> _read(String name, int maxBytes) async {
+  Future<Uint8List?> _read(
+    String name,
+    int maxBytes, [
+    void Function()? onFailure,
+  ]) async {
     try {
       final file = File.fromUri((await _cacheDirectory()).uri.resolve(name));
       if (!await file.exists()) return null;
       if (await file.length() <= maxBytes) return await file.readAsBytes();
+      throw const FormatException();
     } catch (error) {
+      onFailure?.call();
       diagnostics.record(
         DiagnosticModule.cache,
         DiagnosticStage.read,

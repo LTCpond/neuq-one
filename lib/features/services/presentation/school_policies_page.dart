@@ -1,3 +1,5 @@
+import '../../../core/network/data_failure.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -35,6 +37,7 @@ class SchoolPoliciesPage extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             DataPanel(
+              local: false,
               value: catalog,
               retry: () => ref.invalidate(schoolPoliciesProvider),
               builder: (data) {
@@ -92,6 +95,7 @@ class _CatalogStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     final updatedAt = data.updatedAt;
     final status = [
+      if (data.failure case final failure?) failure.publicLabel,
       if (data.isOffline) '离线缓存',
       if (updatedAt != null) '目录更新于 ${campusDateTimeLabel(updatedAt)}',
     ].join(' · ');
@@ -162,7 +166,7 @@ class _SchoolPolicyPreviewState extends ConsumerState<_SchoolPolicyPreview> {
               children: [
                 StatePanel(
                   '暂时无法读取政策文件',
-                  '请检查网络连接后重试。',
+                  DataFailure.of(pdf.error).publicLabel,
                   icon: Icons.error_outline,
                   action: OutlinedButton(
                     onPressed: () => ref.invalidate(provider),

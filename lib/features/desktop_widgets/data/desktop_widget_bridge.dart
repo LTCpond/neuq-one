@@ -1,3 +1,5 @@
+import '../../../core/diagnostics/diagnostics.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -422,11 +424,18 @@ Future<T?> _invoke<T>(String method, Map<String, Object?> arguments) async {
     return await desktopWidgetChannel
         .invokeMethod<T>(method, arguments)
         .timeout(_bridgeTimeout);
-  } on PlatformException {
-    return null;
-  } on MissingPluginException {
-    return null;
-  } on TimeoutException {
+  } catch (error, stack) {
+    if (error is! PlatformException &&
+        error is! MissingPluginException &&
+        error is! TimeoutException) {
+      rethrow;
+    }
+    diagnostics.record(
+      DiagnosticModule.widgets,
+      DiagnosticStage.write,
+      error: error,
+      stack: stack,
+    );
     return null;
   }
 }

@@ -120,6 +120,7 @@ class WeekTimetable extends StatefulWidget {
     required this.week,
     required this.today,
     required this.timetable,
+    this.emptyLabel = '本周暂无课程',
     required this.onWeekChanged,
     required this.onCourse,
     required this.onDate,
@@ -136,6 +137,7 @@ class WeekTimetable extends StatefulWidget {
   final DateTime today;
   final DateTime? selectedDate;
   final Timetable timetable;
+  final String? emptyLabel;
   final TimetableAppearance appearance;
   final ValueChanged<int> onWeekChanged;
   final ValueChanged<Course> onCourse;
@@ -357,6 +359,7 @@ class _WeekTimetableState extends State<WeekTimetable> {
                                 height: rowHeight,
                                 appearance: appearance,
                                 days: _days(week),
+                                emptyLabel: widget.emptyLabel,
                                 onDate: widget.onDate,
                                 onCourse: widget.onCourse,
                                 onExam: widget.onExam,
@@ -495,6 +498,7 @@ class _WeekGrid extends StatelessWidget {
     required this.height,
     required this.appearance,
     required this.days,
+    required this.emptyLabel,
     required this.onDate,
     required this.onCourse,
     required this.onExam,
@@ -507,6 +511,7 @@ class _WeekGrid extends StatelessWidget {
   final double height;
   final TimetableAppearance appearance;
   final List<_WeekDay> days;
+  final String? emptyLabel;
   final ValueChanged<DateTime> onDate;
   final ValueChanged<Course> onCourse;
   final void Function(List<ScheduleEvent>, DateTime)? onExam;
@@ -536,7 +541,8 @@ class _WeekGrid extends StatelessWidget {
                 ),
             ],
           ),
-          if (days.every((day) => day.courses.isEmpty && day.exams.isEmpty))
+          if (emptyLabel != null &&
+              days.every((day) => day.courses.isEmpty && day.exams.isEmpty))
             Positioned(
               top: _weekHeaderHeight,
               left: 0,
@@ -545,7 +551,7 @@ class _WeekGrid extends StatelessWidget {
               child: IgnorePointer(
                 child: Center(
                   child: Text(
-                    '本周暂无课程',
+                    emptyLabel!,
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
                 ),

@@ -5,6 +5,7 @@ import '../../features/grades/domain/plan_completion.dart';
 import '../../features/timetable/data/neuq_timetable.dart';
 import '../../features/timetable/domain/timetable.dart';
 import '../network/neuq_client.dart';
+import '../diagnostics/diagnostics.dart';
 import '../time/campus_clock.dart';
 import 'school_data_source.dart';
 
@@ -28,6 +29,13 @@ class NeuqSchoolDataSource implements SchoolDataSource {
         identical(previous.session, session) &&
         DateTime.now().difference(previous.readAt) <
             const Duration(minutes: 30)) {
+      diagnostics.record(
+        DiagnosticModule.timetable,
+        DiagnosticStage.read,
+        endpoint: DiagnosticEndpoint.calendar,
+        code: DiagnosticCode.cacheHit,
+        level: DiagnosticSeverity.debug,
+      );
       return previous.data;
     }
     final entry = readNeuqTimetableEntry(
@@ -80,31 +88,46 @@ class NeuqSchoolDataSource implements SchoolDataSource {
       semesters: [for (final term in ordered) term.value],
       semester: target.value,
       courses: readNeuqCourses(response, target.value),
+      blankResponse: isBlankNeuqSchedule(response),
     );
   });
 
   @override
-  Future<SchoolGradeBook> fetchGrades() => _client.read(_subject, (
-    session,
-  ) async {
-    final response = await session.request(
-      NeuqPage.grades,
-      query: const {'projectType': 'MAJOR'},
-    );
-    Iterable<Semester> catalog = const [];
-    try {
-      final (_, known) = await _calendar(session);
-      catalog = known.values;
-    } on FormatException {
-      // The grade reader also accepts terms in the published NEUQ calendars.
-    } on SchoolRequestFailure catch (error) {
-      if (error == SchoolRequestFailure.expired ||
-          error == SchoolRequestFailure.differentAccount) {
-        rethrow;
-      }
-    }
-    return readNeuqGrades(response, catalog);
-  });
+  Future<SchoolGradeBook> fetchGrades() =>
+      _client.read(_subject, (session) async {
+        final response = await session.request(
+          NeuqPage.grades,
+          query: const {'projectType': 'MAJOR'},
+        );
+        Iterable<Semester> catalog = const [];
+        try {
+          final (_, known) = await _calendar(session);
+          catalog = known.values;
+        } on FormatException catch (error, stack) {
+          diagnostics.record(
+            DiagnosticModule.grades,
+            DiagnosticStage.read,
+            endpoint: DiagnosticEndpoint.calendar,
+            error: error,
+            stack: stack,
+            reason: DiagnosticReason.fallback,
+          );
+        } on SchoolRequestFailure catch (error) {
+          if (error != SchoolRequestFailure.unavailable &&
+              error != SchoolRequestFailure.timeout) {
+            rethrow;
+          }
+          diagnostics.record(
+            DiagnosticModule.grades,
+            DiagnosticStage.read,
+            endpoint: DiagnosticEndpoint.calendar,
+            code: schoolFailureCode(error),
+            error: error,
+            reason: DiagnosticReason.fallback,
+          );
+        }
+        return readNeuqGrades(response, catalog);
+      });
 
   @override
   Future<PlanCompletion> fetchPlanCompletion() =>

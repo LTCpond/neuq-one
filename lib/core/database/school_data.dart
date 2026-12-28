@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,7 +11,7 @@ import '../../features/timetable/domain/course_colors.dart';
 import '../auth/neuq_login_protocol.dart';
 import '../auth/school_auth.dart';
 import '../diagnostics/diagnostics.dart';
-import '../network/neuq_client.dart' show schoolFailureCode;
+import '../network/data_failure.dart';
 import '../time/campus_clock.dart';
 import '../time/neuq_periods.dart';
 import 'app_database.dart';
@@ -60,7 +61,7 @@ final schoolTimetableCacheStreamProvider = StreamProvider.autoDispose
           subject) {
         return const Stream.empty();
       }
-      return SchoolDataRepository(ref.watch(databaseProvider)).watchTimetable();
+      return ref.watch(schoolDataRepositoryProvider).watchTimetable();
     });
 
 final schoolTimetableCacheProvider =
@@ -79,7 +80,7 @@ final schoolGradesCacheProvider =
       if (ref.watch(schoolDataSourceProvider) == null) {
         return Stream.value(null);
       }
-      return SchoolDataRepository(ref.watch(databaseProvider)).watchGrades();
+      return ref.watch(schoolDataRepositoryProvider).watchGrades();
     });
 
 final schoolPlanCompletionCacheProvider =
@@ -121,8 +122,74 @@ final refreshSchoolDataProvider = Provider<void Function()>(
 );
 
 final schoolDataRepositoryProvider = Provider.autoDispose(
-  (ref) => SchoolDataRepository(ref.watch(databaseProvider)),
+  (ref) => SchoolDataRepository(
+    ref.watch(databaseProvider),
+    ref.watch(schoolTracesProvider),
+  ),
 );
+
+final schoolTracesProvider = Provider.autoDispose((ref) {
+  ref.watch(
+    schoolSessionProvider.select((state) => state.asData?.value?.subject),
+  );
+  return SchoolTraces();
+});
+
+class SchoolTraces {
+  final _latest = <(SchoolDataSet, String?), DiagnosticTrace>{};
+  final _shown = <(SchoolDataSet, String?), Object>{};
+  DiagnosticTrace begin(SchoolDataSet section, String? term) {
+    final trace = DiagnosticTrace(
+      DiagnosticOperation.values.byName(section.name),
+    );
+    _latest[(section, term)] = trace;
+    return trace;
+  }
+
+  void render(
+    SchoolDataSet section,
+    AsyncValue<void> refresh, {
+    String? requestTerm,
+    String? selected,
+    bool cacheError = false,
+    bool loading = false,
+    required int count,
+    DateTime? termStart,
+  }) {
+    final key = (section, requestTerm);
+    final trace = _latest[key] ??= DiagnosticTrace(
+      DiagnosticOperation.values.byName(section.name),
+    );
+    final code = cacheError
+        ? DiagnosticCode.cacheRead
+        : refresh.isLoading || loading
+        ? DiagnosticCode.loading
+        : refresh.hasError
+        ? DataFailure.of(refresh.error).code
+        : count == 0
+        ? DiagnosticCode.empty
+        : DiagnosticCode.completed;
+    final state = (trace, code, count, selected);
+    if (_shown[key] == state) return;
+    _shown[key] = state;
+    diagnostics.record(
+      DiagnosticModule.values.byName(section.name),
+      DiagnosticStage.render,
+      trace: trace,
+      code: code,
+      level: cacheError || refresh.hasError
+          ? DiagnosticSeverity.warn
+          : DiagnosticSeverity.info,
+      metrics: {
+        DiagnosticMetric.after: count,
+        if (termStart != null) ...{
+          DiagnosticMetric.year: termStart.year,
+          DiagnosticMetric.season: termStart.month,
+        },
+      },
+    );
+  }
+}
 
 typedef _TimetableSnapshot = ({
   Timetable timetable,
@@ -132,7 +199,11 @@ typedef _TimetableSnapshot = ({
 });
 
 class SchoolDataRepository {
-  SchoolDataRepository(this._db);
+  SchoolDataRepository(this._db, [SchoolTraces? traces])
+    : _traces = traces ?? SchoolTraces();
+  final SchoolTraces _traces;
+  final _committed = <SchoolDataSet, DiagnosticTrace>{};
+  final _counts = <SchoolDataSet, int>{};
   final AppDatabase _db;
   final _inFlight = <SchoolDataSet, Future<void>>{};
   Future<void> _timetableQueue = Future.value();
@@ -148,6 +219,7 @@ class SchoolDataRepository {
                 ),
                 _ => _refresh(section, source),
               },
+              section,
             ).whenComplete(() {
               _inFlight.remove(section);
             }),
@@ -163,18 +235,53 @@ class SchoolDataRepository {
       () async =>
           _saveTimetable(await source.fetchTimetable(semesterId: semesterId)),
     ),
+    SchoolDataSet.timetable,
+    semesterId,
   );
 
-  Future<void> _guard(Future<void> Function() action) =>
-      action().onError<Object>((error, stack) {
+  Future<void> _guard(
+    Future<void> Function() action, [
+    SchoolDataSet section = SchoolDataSet.timetable,
+    String? term,
+  ]) {
+    final trace = _traces.begin(section, term);
+    final module = DiagnosticModule.values.byName(section.name);
+    return trace.run(() async {
+      final timer = Stopwatch()..start();
+      diagnostics.record(
+        module,
+        DiagnosticStage.sync,
+        level: DiagnosticSeverity.info,
+        code: DiagnosticCode.started,
+      );
+      try {
+        await action();
         diagnostics.record(
-          DiagnosticModule.academics,
+          module,
           DiagnosticStage.sync,
-          code: error is SchoolRequestFailure ? schoolFailureCode(error) : null,
-          error: error,
+          level: DiagnosticSeverity.info,
+          elapsedMs: timer.elapsedMilliseconds,
         );
-        Error.throwWithStackTrace(error, stack);
-      });
+      } catch (error, stack) {
+        final failure = DataFailure.of(error);
+        diagnostics.record(
+          module,
+          DiagnosticStage.sync,
+          level: DiagnosticSeverity.error,
+          code: failure.code,
+          error: error,
+          stack: stack,
+          elapsedMs: timer.elapsedMilliseconds,
+        );
+        diagnostics.record(
+          module,
+          DiagnosticStage.write,
+          code: DiagnosticCode.retained,
+        );
+        rethrow;
+      }
+    });
+  }
 
   Future<void> _enqueueTimetable(Future<void> Function() action) {
     final previous = _timetableQueue;
@@ -194,6 +301,7 @@ class SchoolDataRepository {
       case SchoolDataSet.grades:
         final result = await source.fetchGrades();
         final terms = _terms(result.semesters);
+        final graded = {for (final grade in result.grades) grade.semesterId};
         if (result.semesterGpa.entries.any(
               (entry) =>
                   !terms.containsKey(entry.key) || !_validGpa(entry.value),
@@ -217,12 +325,21 @@ class SchoolDataRepository {
         data = {
           'semesters': result.semesters.map((term) => term.toJson()).toList(),
           'grades': result.grades.map((grade) => grade.toJson()).toList(),
-          'semesterGpa': result.semesterGpa,
-          'cumulativeGpa': result.cumulativeGpa,
+          'semesterGpa': {
+            for (final e in result.semesterGpa.entries)
+              if (graded.contains(e.key)) e.key: e.value,
+          },
+          'cumulativeGpa': result.grades.isEmpty ? null : result.cumulativeGpa,
         };
       case SchoolDataSet.planCompletion:
         data = (await source.fetchPlanCompletion()).toJson();
     }
+    diagnostics.record(
+      DiagnosticModule.academics,
+      DiagnosticStage.validate,
+      level: DiagnosticSeverity.info,
+      metrics: {DiagnosticMetric.accepted: _count(data)},
+    );
     await _save(section, data);
   }
 
@@ -245,6 +362,13 @@ class SchoolDataRepository {
       final snapshot = previous == null
           ? null
           : _readTimetableSnapshot(previous.payload);
+      if (read.blankResponse &&
+          snapshot?.timetable.courses.any(
+                (course) => course.semesterId == term.id,
+              ) ==
+              true) {
+        throw DataFailure.unavailable;
+      }
       final terms = <String, Semester>{
         for (final stored
             in snapshot?.timetable.semesters ?? const <Semester>[])
@@ -264,6 +388,21 @@ class SchoolDataRepository {
         courses,
       );
       final fetched = {...?snapshot?.fetchedSemesters, term.id};
+      diagnostics.record(
+        DiagnosticModule.timetable,
+        DiagnosticStage.merge,
+        level: DiagnosticSeverity.info,
+        metrics: {
+          DiagnosticMetric.year: term.start.year,
+          DiagnosticMetric.season: term.start.month,
+          DiagnosticMetric.accepted: read.courses.length,
+          DiagnosticMetric.terms: terms.length,
+          DiagnosticMetric.duplicates:
+              catalog.length +
+              (snapshot?.timetable.semesters.length ?? 0) -
+              terms.length,
+        },
+      );
       await _save(SchoolDataSet.timetable, {
         'semesters': merged.semesters.map((item) => item.toJson()).toList(),
         'courses': merged.courses.map((item) => item.toJson()).toList(),
@@ -271,7 +410,7 @@ class SchoolDataRepository {
         'colors': assignCourseColors(merged, snapshot?.colors ?? const {}),
         'manual': _encodeManualColors(snapshot?.manualColors ?? const {}),
         'revision': const Uuid().v4(),
-      });
+      }, before: snapshot?.timetable.courses.length ?? 0);
     });
   }
 
@@ -375,28 +514,139 @@ class SchoolDataRepository {
       };
       final manual = _readManualColors(data)[semesterId] ?? const <String>{};
       return keys.any(manual.contains);
-    } on Object {
-      return false;
+    } catch (error, stack) {
+      diagnostics.record(
+        DiagnosticModule.timetable,
+        DiagnosticStage.read,
+        error: error,
+        stack: stack,
+        code: DiagnosticCode.cacheRead,
+      );
+      Error.throwWithStackTrace(DataFailure.cacheRead, stack);
     }
   }
 
-  Future<void> _save(SchoolDataSet section, Map<String, Object?> data) async {
-    await _db
-        .into(_db.schoolCacheRows)
-        .insertOnConflictUpdate(
-          SchoolCacheRow(
-            id: section.name,
-            payload: jsonEncode(data),
-            syncedAt: DateTime.now().toUtc(),
-          ),
+  int _count(Map<String, Object?> data) {
+    final rows = data['courses'] ?? data['grades'];
+    if (rows is List) return rows.length;
+    return (data['extraCourses'] as List).length +
+        (data['groups'] as List).fold<int>(
+          0,
+          (count, g) => count + ((g as Map)['courses'] as List).length,
         );
+  }
+
+  Future<void> _save(
+    SchoolDataSet section,
+    Map<String, Object?> data, {
+    int? before,
+  }) async {
+    before ??= _counts[section];
+    if (before == null) {
+      try {
+        final old = await (_db.select(
+          _db.schoolCacheRows,
+        )..where((row) => row.id.equals(section.name))).getSingleOrNull();
+        before = old == null
+            ? 0
+            : _count(jsonDecode(old.payload) as Map<String, dynamic>);
+      } catch (error, stack) {
+        diagnostics.record(
+          DiagnosticModule.cache,
+          DiagnosticStage.read,
+          error: error,
+          stack: stack,
+          code: DiagnosticCode.cacheRead,
+        );
+      }
+    }
+    final after = _count(data);
+    final trace = DiagnosticTrace.current;
+    final previous = _committed[section];
+    if (trace != null) _committed[section] = trace;
+    try {
+      await _db
+          .into(_db.schoolCacheRows)
+          .insertOnConflictUpdate(
+            SchoolCacheRow(
+              id: section.name,
+              payload: jsonEncode(data),
+              syncedAt: DateTime.now().toUtc(),
+            ),
+          );
+      _counts[section] = after;
+      diagnostics.record(
+        DiagnosticModule.cache,
+        DiagnosticStage.write,
+        level: DiagnosticSeverity.info,
+        metrics: {
+          DiagnosticMetric.before: ?before,
+          DiagnosticMetric.after: after,
+        },
+      );
+    } catch (error, stack) {
+      if (previous != null) {
+        _committed[section] = previous;
+      } else {
+        _committed.remove(section);
+      }
+      diagnostics.record(
+        DiagnosticModule.cache,
+        DiagnosticStage.write,
+        code: DiagnosticCode.cacheWrite,
+        error: error,
+        stack: stack,
+      );
+      Error.throwWithStackTrace(DataFailure.cacheWrite, stack);
+    }
+  }
+
+  Stream<SchoolCache<T>?> _watch<T>(
+    SchoolDataSet section,
+    SchoolCache<T>? Function(SchoolCacheRow?) decode,
+  ) {
+    return _row(section)
+        .map((row) {
+          final value = decode(row);
+          _counts[section] = switch (value?.data) {
+            Timetable(:final courses) => courses.length,
+            SchoolGradeBook(:final grades) => grades.length,
+            PlanCompletion(:final groups, :final extraCourses) =>
+              groups.fold<int>(
+                extraCourses.length,
+                (n, g) => n + g.courses.length,
+              ),
+            _ => 0,
+          };
+          diagnostics.record(
+            DiagnosticModule.cache,
+            DiagnosticStage.read,
+            level: DiagnosticSeverity.info,
+            trace: _committed[section] ?? _traces._latest[(section, null)],
+            code: value == null
+                ? DiagnosticCode.cacheMiss
+                : DiagnosticCode.cacheHit,
+          );
+          return value;
+        })
+        .handleError((Object error, StackTrace stack) {
+          diagnostics.record(
+            DiagnosticModule.cache,
+            DiagnosticStage.read,
+            code: DiagnosticCode.cacheRead,
+            error: error,
+            stack: stack,
+            trace: _traces._latest[(section, null)],
+          );
+          Error.throwWithStackTrace(DataFailure.cacheRead, stack);
+        });
   }
 
   Stream<SchoolCache<Timetable>?> watchTimetable() {
     Timetable? previous;
     Set<String>? previousFetched;
     String? previousKey;
-    return _row(SchoolDataSet.timetable).map((row) {
+    return _watch(SchoolDataSet.timetable, (row) {
       if (row == null) {
         previous = null;
         previousFetched = null;
@@ -495,7 +745,14 @@ class SchoolDataRepository {
         colors: _readColors(data) ?? assignCourseColors(timetable),
         manualColors: _readManualColors(data),
       );
-    } on Object {
+    } catch (error, stack) {
+      diagnostics.record(
+        DiagnosticModule.cache,
+        DiagnosticStage.read,
+        error: error,
+        stack: stack,
+        code: DiagnosticCode.cacheRead,
+      );
       // A valid refresh replaces an unreadable cache.
       return null;
     }
@@ -520,7 +777,7 @@ class SchoolDataRepository {
   }
 
   Stream<SchoolCache<SchoolGradeBook>?> watchGrades() =>
-      _row(SchoolDataSet.grades).map((row) {
+      _watch(SchoolDataSet.grades, (row) {
         if (row == null) return null;
         final data = jsonDecode(row.payload) as Map<String, dynamic>;
         return SchoolCache(
@@ -539,7 +796,7 @@ class SchoolDataRepository {
       });
 
   Stream<SchoolCache<PlanCompletion>?> watchPlanCompletion() =>
-      _row(SchoolDataSet.planCompletion).map((row) {
+      _watch(SchoolDataSet.planCompletion, (row) {
         if (row == null) return null;
         return SchoolCache(
           PlanCompletion.fromJson(

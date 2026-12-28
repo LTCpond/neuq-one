@@ -113,6 +113,15 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
     final hasContent = tree != null && tree.roots.isNotEmpty;
     final loading =
         available && report == null && (cache.isLoading || refresh.isLoading);
+    ref
+        .watch(schoolTracesProvider)
+        .render(
+          SchoolDataSet.planCompletion,
+          refresh,
+          cacheError: cache.hasError,
+          loading: loading,
+          count: tree?.roots.length ?? 0,
+        );
     final split = CampusWindow.of(context).hasPanes && hasContent;
     final roots = split
         ? tree.visibleFor(_filter, statusOf)
@@ -203,9 +212,26 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
     required bool split,
     required PlanCategoryNode? selectedRoot,
   }) {
+    final status = SchoolSyncStatus(
+      available: available,
+      refresh: refresh,
+      syncedAt: cache.value?.syncedAt,
+      cacheError: cache.hasError,
+      restoring: restoring,
+      label: '培养方案同步',
+      compactSuccessLabel: '培养方案 · 已同步',
+      reconnect: const SchoolReconnectButton(),
+    );
+    final statusSliver = SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: status,
+      ),
+    );
     if (report != null) {
       if (!hasContent || tree == null) {
         return [
+          statusSliver,
           _stateSliver(
             '暂无培养方案数据',
             '教务暂未返回课程类别，请稍后刷新重试。',
@@ -221,16 +247,7 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           sliver: SliverList.list(
             children: [
-              SchoolSyncStatus(
-                available: available,
-                refresh: refresh,
-                syncedAt: cache.value?.syncedAt,
-                cacheError: cache.hasError,
-                restoring: restoring,
-                label: '培养方案同步',
-                compactSuccessLabel: '培养方案 · 已同步',
-                reconnect: const SchoolReconnectButton(),
-              ),
+              status,
               const SizedBox(height: 10),
               PlanProgressCard(report: report),
               const SizedBox(height: 10),
@@ -275,11 +292,12 @@ class _PlanCompletionSectionState extends ConsumerState<PlanCompletionSection> {
         ),
       ];
     }
-    if (loading) return [_loadingSliver()];
+    if (loading) return [if (cache.hasError) statusSliver, _loadingSliver()];
     return [
+      statusSliver,
       _stateSliver(
         '未能读取培养方案',
-        '请检查教务连接后重试，本地缓存会保留。',
+        '可稍后重试，本地缓存会保留。',
         icon: Icons.cloud_off_outlined,
         action: OutlinedButton(onPressed: reload, child: const Text('重试')),
       ),

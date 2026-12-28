@@ -1,3 +1,5 @@
+import '../../../core/network/data_failure.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -93,6 +95,7 @@ class _CampusMapPageState extends ConsumerState<CampusMapPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const Text('校园地图加载失败'),
+                      Text(DataFailure.of(error).publicLabel),
                       const SizedBox(height: 8),
                       FilledButton.tonal(
                         onPressed: () => ref.invalidate(campusMapProvider),
@@ -110,11 +113,18 @@ class _CampusMapPageState extends ConsumerState<CampusMapPage> {
                   child: Card(
                     child: Padding(
                       padding: const EdgeInsets.all(8),
-                      child: Text(switch (map.asData?.value.updatedAt) {
-                        final updatedAt? =>
-                          '离线缓存 · 更新于 ${campusDateTimeLabel(updatedAt)}',
-                        null => '离线缓存',
-                      }, textAlign: TextAlign.center),
+                      child: Text(
+                        [
+                          if (map.value?.failure case final failure?)
+                            failure.publicLabel,
+                          switch (map.asData?.value.updatedAt) {
+                            final updatedAt? =>
+                              '离线缓存 · 更新于 ${campusDateTimeLabel(updatedAt)}',
+                            null => '离线缓存',
+                          },
+                        ].join(' · '),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   ),
                 ),

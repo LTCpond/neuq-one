@@ -161,12 +161,12 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         ? null
         : (isSchoolRecord(semester.id) ? semester : null);
     final termReady = schoolTerm == null || fetched.contains(schoolTerm.id);
-    final hasLocalCourses =
-        semester != null &&
-        (data.value
-                ?.forSemester(semester.id)
-                .any((course) => !isSchoolRecord(course.id)) ??
-            false);
+    final termCourses = semester == null
+        ? const <Course>[]
+        : data.value?.forSemester(semester.id) ?? const <Course>[];
+    final hasLocalCourses = termCourses.any(
+      (course) => !isSchoolRecord(course.id),
+    );
     final termRequest =
         schoolTerm == null ||
             !sourceReady ||
@@ -176,6 +176,19 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     final termRefresh = termRequest == null
         ? null
         : ref.watch(schoolTimetableTermRefreshProvider(termRequest));
+    ref
+        .watch(schoolTracesProvider)
+        .render(
+          SchoolDataSet.timetable,
+          termRefresh ?? refresh,
+          requestTerm: termRequest?.semesterId,
+          selected: semester?.id,
+          termStart: semester?.start,
+          cacheError: cache.hasError || data.hasError,
+          loading:
+              cache.isLoading || !termReady && termRefresh?.isLoading == true,
+          count: termCourses.length,
+        );
     final target = widget.widgetDate;
     if (target != null &&
         _openedWidgetRequest != target.request &&
@@ -402,8 +415,8 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                 ),
               ),
             if (schoolTerm != null &&
-                termReady &&
                 termRefresh != null &&
+                (termReady || termRefresh.hasError) &&
                 (termRefresh.isLoading || termRefresh.hasError))
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
@@ -442,6 +455,11 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                         ? _selectedDate ?? today
                         : null,
                     timetable: data.value!,
+                    emptyLabel: termCourses.isNotEmpty
+                        ? '本周暂无课程'
+                        : termReady && !cache.hasError && !data.hasError
+                        ? '本学期暂无课程'
+                        : null,
                     appearance: appearance,
                     schedule: schedule,
                     conflicts: conflicts,
@@ -469,11 +487,15 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                       ref.invalidate(timetableStreamProvider);
                       ref.invalidate(schoolTimetableCacheStreamProvider);
                     },
-                    builder: (_) => StatePanel(
-                      refresh.isLoading && sourceReady ? '正在读取课表' : '还没有课表',
-                      '打开课表页时会自动读取教务课表。',
-                      icon: Icons.calendar_month_outlined,
-                    ),
+                    builder: (_) => refresh.hasError || cache.hasError
+                        ? const SizedBox.shrink()
+                        : StatePanel(
+                            refresh.isLoading && sourceReady
+                                ? '正在读取课表'
+                                : '还没有课表',
+                            '打开课表页时会自动读取教务课表。',
+                            icon: Icons.calendar_month_outlined,
+                          ),
                   ),
                 if (window == CampusWindow.medium) ?agenda,
               ],

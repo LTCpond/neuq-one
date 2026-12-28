@@ -1,3 +1,5 @@
+import '../core/network/data_failure.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/auth/neuq_login_protocol.dart';
@@ -38,7 +40,7 @@ class _SchoolLoginFormState extends State<SchoolLoginForm> {
   final _password = TextEditingController();
   final _usernameFocus = FocusNode();
   final _passwordFocus = FocusNode();
-  SchoolRequestFailure? _failure;
+  Object? _failure;
   bool _rememberPassword = false;
   bool _submitting = false;
   bool _obscurePassword = true;
@@ -75,8 +77,8 @@ class _SchoolLoginFormState extends State<SchoolLoginForm> {
       await widget.onSubmit(credentials, rememberPassword);
     } on SchoolRequestFailure catch (error) {
       if (mounted) setState(() => _failure = error);
-    } catch (_) {
-      if (mounted) setState(() => _failure = SchoolRequestFailure.unavailable);
+    } catch (error) {
+      if (mounted) setState(() => _failure = DataFailure.of(error));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -208,44 +210,44 @@ class _SchoolLoginFormState extends State<SchoolLoginForm> {
     ],
   );
 
-  Widget _errorView(
-    SchoolRequestFailure failure,
-    ThemeData theme,
-    LoginPalette palette,
-  ) => Padding(
-    padding: const EdgeInsets.only(top: 14),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            failure.message,
-            style: TextStyle(
-              color: theme.colorScheme.error,
-              fontSize: 13,
-              height: 1.45,
-            ),
-          ),
-        ),
-        if (failure.requiresOfficialLogin)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () =>
-                  openOfficialPage(context, schoolWebEntry.toString()),
-              style: TextButton.styleFrom(
-                foregroundColor: palette.link,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                visualDensity: VisualDensity.compact,
+  Widget _errorView(Object failure, ThemeData theme, LoginPalette palette) =>
+      Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                failure is SchoolRequestFailure
+                    ? failure.message
+                    : DataFailure.of(failure).label,
+                style: TextStyle(
+                  color: theme.colorScheme.error,
+                  fontSize: 13,
+                  height: 1.45,
+                ),
               ),
-              icon: const Icon(Icons.open_in_new, size: 16),
-              label: const Text('在系统浏览器打开教务'),
             ),
-          ),
-      ],
-    ),
-  );
+            if (failure is SchoolRequestFailure &&
+                failure.requiresOfficialLogin)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () =>
+                      openOfficialPage(context, schoolWebEntry.toString()),
+                  style: TextButton.styleFrom(
+                    foregroundColor: palette.link,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  label: const Text('在系统浏览器打开教务'),
+                ),
+              ),
+          ],
+        ),
+      );
 
   Widget _standaloneForm(
     BuildContext context, {

@@ -14,6 +14,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 
 import '../../../core/auth/school_auth.dart';
+import '../../../core/diagnostics/diagnostics.dart';
 
 const campusMailWebsite = 'https://mails.neu.edu.cn/';
 const _mailServer = 'uni-edu.icoremail.net';
@@ -301,7 +302,13 @@ class CampusMailRepository {
         message.removeHeader('Bcc');
         await client.appendMessage(message, sent, flags: [MessageFlags.seen]);
         return true;
-      } catch (_) {
+      } catch (error, stack) {
+        diagnostics.record(
+          DiagnosticModule.mail,
+          DiagnosticStage.write,
+          error: error,
+          stack: stack,
+        );
         return false;
       }
     });
@@ -325,7 +332,8 @@ class CampusMailRepository {
   Future<T> _open<T>(
     ({String address, String code}) credentials,
     Future<T> Function(MailClient client) operation,
-  ) async {
+  ) => DiagnosticTrace(DiagnosticOperation.mail).run(() async {
+    final watch = Stopwatch()..start();
     final client = MailClient(
       MailAccount.fromManualSettings(
         name: '东北大学学生邮箱',
@@ -340,15 +348,36 @@ class CampusMailRepository {
     );
     try {
       await client.connect(timeout: _responseTimeout);
-      return await operation(client);
+      final result = await operation(client);
+      diagnostics.record(
+        DiagnosticModule.mail,
+        DiagnosticStage.request,
+        level: DiagnosticSeverity.info,
+        elapsedMs: watch.elapsedMilliseconds,
+      );
+      return result;
+    } catch (error, stack) {
+      diagnostics.record(
+        DiagnosticModule.mail,
+        DiagnosticStage.request,
+        error: error,
+        stack: stack,
+        elapsedMs: watch.elapsedMilliseconds,
+      );
+      rethrow;
     } finally {
       try {
         await client.disconnect();
-      } catch (_) {
-        // Keep the result of the mail operation.
+      } catch (error, stack) {
+        diagnostics.record(
+          DiagnosticModule.mail,
+          DiagnosticStage.cancel,
+          error: error,
+          stack: stack,
+        );
       }
     }
-  }
+  });
 }
 
 MailFolder _folder(Mailbox box) => (

@@ -1041,6 +1041,65 @@ void main() {
     },
   );
 
+  final freshTerm = Semester(
+    id: 'school:new',
+    name: '新生当前学期',
+    start: DateTime.utc(2025, 9),
+    weeks: 20,
+  );
+  final pastTerm = Semester(
+    id: 'school:old',
+    name: '历史学期',
+    start: DateTime.utc(2024, 9),
+    weeks: 20,
+  );
+  for (final history in [false, true]) {
+    _appTest(
+      'empty current school term with history=$history',
+      (tester) async {
+        await _tab(tester, '学业');
+        expect(find.text('新生当前学期'), findsOneWidget);
+        expect(find.text('先创建一个学期'), findsNothing);
+        expect(find.text('此学期暂无成绩'), findsOneWidget);
+        expect(find.text('0.0000'), findsNothing);
+        expect(find.text('学期 GPA'), findsNothing);
+        if (history) {
+          await tester.tap(find.byTooltip('选择学期'));
+          await tester.pumpAndSettle();
+          expect(find.text('历史学期'), findsOneWidget);
+          await tester.tap(find.text('历史学期'));
+          await tester.pumpAndSettle();
+          expect(find.text('历史样例课程'), findsOneWidget);
+          await tester.tap(find.byTooltip('选择学期'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('全部学期'));
+          await tester.pumpAndSettle();
+          expect(find.text('3.2500'), findsOneWidget);
+        }
+      },
+      schoolTimetable: SchoolCache(
+        Timetable([freshTerm, if (history) pastTerm], []),
+        DateTime.utc(2025),
+        fetchedSemesters: {freshTerm.id},
+      ),
+      schoolGrades: SchoolGradeBook(
+        [if (history) pastTerm],
+        [
+          if (history)
+            const Grade(
+              id: 'school:record',
+              semesterId: 'school:old',
+              name: '历史样例课程',
+              score: 80,
+              credit: 2,
+              kind: GradeKind.required,
+            ),
+        ],
+        cumulativeGpa: history ? 3.25 : 0,
+      ),
+    );
+  }
+
   _appTest(
     'school grades display the GPA returned by the school',
     (tester) async {
@@ -1868,6 +1927,36 @@ void main() {
   final schoolTimetable = Timetable(
     [schoolActiveTerm, schoolHistoryTerm],
     [schoolActiveCourse, schoolHistoryCourse],
+  );
+
+  _appTest(
+    '已读取的空学期显示本学期暂无课程，切换学期后恢复课程',
+    (tester) async {
+      await _tab(tester, '课表');
+      for (final term in [schoolHistoryTerm, schoolActiveTerm]) {
+        await tester.tap(find.byTooltip('选择学期'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(CheckedPopupMenuItem<String>, term.name),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('本学期暂无课程'),
+          term == schoolHistoryTerm ? findsOneWidget : findsNothing,
+        );
+        expect(find.text('本周暂无课程'), findsNothing);
+        expect(find.textContaining('无法解析'), findsNothing);
+      }
+      expect(find.text('当前课程'), findsOneWidget);
+    },
+    initialTimetable: Timetable([sampleTerm], []),
+    schoolTimetable: SchoolCache(
+      Timetable([schoolActiveTerm, schoolHistoryTerm], [schoolActiveCourse]),
+      DateTime.utc(2026, 12, 1),
+      fetchedSemesters: {schoolActiveTerm.id, schoolHistoryTerm.id},
+    ),
+    schoolDataSource: const _WidgetSchoolSource(),
+    onRefresh: (_) {},
   );
 
   var historyTermRefreshes = 0;

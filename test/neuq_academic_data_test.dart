@@ -35,6 +35,64 @@ index = 4 * unitCount + 2;
 </script>
 ''';
 
+// The school sends the collision helpers and a complete grid even for a
+// semester with no lessons. Build a synthetic page without student IDs.
+String _emptySchoolSchedule() {
+  const periods = [
+    '一',
+    '二',
+    '三',
+    '四',
+    '五',
+    '六',
+    '七',
+    '八',
+    '九',
+    '十',
+    '十一',
+    '十二',
+  ];
+  final rows = StringBuffer();
+  for (final (slot, label) in periods.indexed) {
+    rows.write('<tr><td><font> 第$label节</font></td>');
+    for (var day = 0; day < 7; day++) {
+      rows.write('<td id="TD${day * 12 + slot}_0"></td>');
+    }
+    rows.write('</tr>');
+  }
+  return '''
+<form id="exportTableForm" action="/eams/courseTableForStd!courseTable.action">
+<script src="/eams/static/scripts/course/TaskActivity_01.js"></script>
+<script>
+  function detectCollisionInCell(activitiesInCell) {
+    var cellCourseIds = new Object();
+    cellCourseIds[activitiesInCell[0].courseName] = true;
+  }
+</script>
+<pre>课表格式说明：教师姓名 课程名称(序号) (第n周-第m周,教室)</pre>
+<table id="manualArrangeCourseTable">
+<thead><tr><th>节次/周次</td>
+<th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th>
+<th>星期五</th><th>星期六</th><th>星期日</th></tr></thead>
+$rows
+</table>
+<script>
+  // function CourseTable in TaskActivity.js
+  var table0 = new CourseTable(2027,84);
+  var unitCount = 12;
+  var index=0;
+  var activity=null;
+  table0.marshalTable(2,1,26);
+  fillTable(table0,7,12,0);
+</script>
+<div id="tasklesson"><strong>课程列表:</strong>
+<div class="grid"><table class="gridtable">
+<thead><tr><th>序号</th><th>课程代码</th><th>课程名称</th><th>学分</th>
+<th>课程序号</th><th>教师</th><th>备注</th><th>操作</th></tr></thead>
+<tbody><tr>  </tr></tbody>
+</table></div></div></form>''';
+}
+
 const _results = '''
 <p>累计平均学分绩点：3.7654</p>
 <table>
@@ -50,6 +108,60 @@ const _results = '''
 ''';
 
 void main() {
+  test('教务空学期保留冲突检测脚本、84 个空格和空课程列表', () {
+    final term = readNeuqSemesters(_calendar)['8']!;
+    final page = _emptySchoolSchedule();
+    expect(readNeuqCourses(page, term), isEmpty);
+    expect(readNeuqCourses('$page$_schedule', term), hasLength(4));
+    for (final invalid in [
+      page.split('<div id="tasklesson">').first,
+      page.replaceFirst('<tr>  </tr>', '<tr><td>1</td><td>测试课程</td></tr>'),
+      page.replaceFirst('<td id="TD83_0"></td>', ''),
+      page.replaceFirst('TD83_0', 'TD82_0'),
+      page.replaceFirst('TD83_0"></td>', 'TD83_0">测试课程</td>'),
+      page.replaceFirst('var activity=null;', 'var courseName="测试课程";'),
+      page.replaceFirst(
+        'var activity=null;',
+        'var activity=new OtherActivity();',
+      ),
+      page.replaceFirst('var activity=null;', 'var activity=new TaskActivity('),
+    ]) {
+      expect(() => readNeuqCourses(invalid, term), throwsFormatException);
+    }
+  });
+
+  test('空课表接受明确提示、空表格和空响应，拒绝残缺或无关页面', () {
+    final term = readNeuqSemesters(_calendar)['7']!;
+    const shell =
+        '<script>var table0 = new CourseTable("table0"); table0.fillTable();</script>';
+    const grid = '''
+      <table><tr><th>节次</th><th>周一</th><th>周二</th><th>周三</th>
+      <th>周四</th><th>周五</th><th>周六</th><th>周日</th></tr>
+      <tr><td>第一节</td><td>&nbsp;</td><td></td><td></td><td></td>
+      <td></td><td></td><td></td></tr></table>''';
+    for (final source in [
+      '',
+      '  \n',
+      '<html><body> </body></html>',
+      '<p>本学期暂无课程</p>',
+      '<p>该学期 没有排课信息。</p>',
+      shell,
+      grid,
+    ]) {
+      expect(readNeuqCourses(source, term), isEmpty);
+    }
+    for (final source in [
+      '<div hidden>暂无课程</div>',
+      '<table></table>',
+      '<script>var table0 = new CourseTable("table0");</script>',
+      '$shell<script>index = 0 * unitCount + 1;</script>',
+      '$shell<script>new TaskActivity(</script>',
+      grid.replaceFirst('&nbsp;', '课程名称'),
+    ]) {
+      expect(() => readNeuqCourses(source, term), throwsFormatException);
+    }
+  });
+
   test('NEUQ semester and course format preserves sparse weeks and slots', () {
     final terms = readNeuqSemesters(_calendar);
     final entry = readNeuqTimetableEntry(_entry);

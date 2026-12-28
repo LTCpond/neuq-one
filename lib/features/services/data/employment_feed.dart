@@ -1,3 +1,5 @@
+import '../../../core/network/data_failure.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -77,7 +79,8 @@ final employmentRepositoryProvider = Provider(
 );
 
 final employmentCacheProvider = FutureProvider<EmploymentSnapshot?>(
-  (ref) => ref.watch(employmentRepositoryProvider).read(),
+  (ref) => ref.watch(employmentRepositoryProvider).read(strict: true),
+  retry: (_, _) => null,
 );
 
 final employmentRefreshProvider = FutureProvider.autoDispose
@@ -106,7 +109,7 @@ class EmploymentRepository {
     return clearing;
   }
 
-  Future<EmploymentSnapshot?> read() async {
+  Future<EmploymentSnapshot?> read({bool strict = false}) async {
     try {
       final stored = await _prefs.getString(_cacheKey);
       if (stored == null) return null;
@@ -125,6 +128,7 @@ class EmploymentRepository {
         DiagnosticStage.read,
         error: error,
       );
+      if (strict) throw DataFailure.cacheRead;
       return null;
     }
   }
@@ -134,9 +138,11 @@ class EmploymentRepository {
     if (version == null) {
       return Future.error(const FormatException('正在清理就业信息缓存'));
     }
-    return _inFlight ??= _refresh(force, version).whenComplete(() {
-      if (_writes.current(version)) _inFlight = null;
-    });
+    return _inFlight ??= DiagnosticTrace(DiagnosticOperation.employment)
+        .run(() => _refresh(force, version))
+        .whenComplete(() {
+          if (_writes.current(version)) _inFlight = null;
+        });
   }
 
   Future<EmploymentSnapshot> _refresh(bool force, int version) async {
@@ -149,6 +155,14 @@ class EmploymentRepository {
     final List<EmploymentEvent> events;
     try {
       events = readEmploymentFeed(await _readHome());
+      diagnostics.record(
+        DiagnosticModule.employment,
+        DiagnosticStage.parse,
+        level: DiagnosticSeverity.info,
+        endpoint: DiagnosticEndpoint.employment,
+        page: DiagnosticPage.employment,
+        metrics: {DiagnosticMetric.accepted: events.length},
+      );
     } catch (error) {
       diagnostics.record(
         DiagnosticModule.publicData,
@@ -184,13 +198,18 @@ class EmploymentRepository {
 
 Future<String> _readHome() async {
   final timeout = const Duration(seconds: 12);
+  final info = DiagnosticRequest(DiagnosticEndpoint.employment);
   final client = HttpClient()..connectionTimeout = timeout;
   try {
     final request = await client.getUrl(_home).timeout(timeout);
     request.followRedirects = false;
     final response = await request.close().timeout(timeout);
-    if (response.statusCode != HttpStatus.ok ||
-        response.contentLength > _maxBytes) {
+    info.status = response.statusCode;
+    info.media = DiagnosticMedia.from(response.headers.contentType?.mimeType);
+    if (response.contentLength > _maxBytes) throw const FormatException();
+    if (response.statusCode == 429) throw DataFailure.rateLimited;
+    if (response.statusCode == 403) throw DataFailure.restricted;
+    if (response.statusCode != HttpStatus.ok) {
       throw const HttpException('就业信息网暂不可用');
     }
     final bytes = await response
@@ -201,7 +220,25 @@ Future<String> _readHome() async {
           return bytes..addAll(chunk);
         })
         .timeout(timeout);
-    return utf8.decode(bytes);
+    info.bytes = bytes.length;
+    final result = utf8.decode(bytes);
+    diagnostics.record(
+      DiagnosticModule.employment,
+      DiagnosticStage.body,
+      request: info,
+      level: DiagnosticSeverity.info,
+    );
+    return result;
+  } catch (error, stack) {
+    diagnostics.record(
+      DiagnosticModule.employment,
+      DiagnosticStage.request,
+      request: info,
+      error: error,
+      stack: stack,
+      code: DataFailure.of(error).code,
+    );
+    rethrow;
   } finally {
     client.close(force: true);
   }
@@ -243,6 +280,11 @@ List<EmploymentEvent> readEmploymentFeed(String source) {
       row.querySelector('.address')?.text.trim() ?? '',
       uri,
     );
+  }
+  if (events.isEmpty &&
+      RegExp(r'^(?:暂无|没有)(?:就业活动|宣讲会和招聘会|招聘活动)[。！]?$')
+          .hasMatch(page.body?.text.trim() ?? '')) {
+    return [];
   }
   if (EmploymentKind.values.any(
     (kind) => !events.values.any((event) => event.kind == kind),

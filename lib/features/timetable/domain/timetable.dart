@@ -230,11 +230,15 @@ class SchoolTermTimetable {
     required this.semesters,
     required this.semester,
     required this.courses,
+    this.blankResponse = false,
   });
 
   final List<Semester> semesters;
   final Semester semester;
   final List<Course> courses;
+
+  /// A blank response provides no evidence that cached courses were removed.
+  final bool blankResponse;
 }
 
 abstract interface class SchoolTimetableDataSource {

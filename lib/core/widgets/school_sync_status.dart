@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../network/neuq_client.dart';
+import '../network/data_failure.dart';
+import '../network/official_browser.dart';
+import '../auth/neuq_login_protocol.dart';
 import '../time/campus_clock.dart';
 
 class SchoolSyncStatus extends StatelessWidget {
@@ -32,21 +34,19 @@ class SchoolSyncStatus extends StatelessWidget {
     final last = time == null
         ? null
         : '${shortDate(time)} ${clockLabel(time.hour * 60 + time.minute)}';
-    final error = refresh.error;
-    final failure = error is SchoolRequestFailure ? error : null;
-    final needsLogin =
-        failure?.requiresCredentials == true ||
-        failure?.requiresOfficialLogin == true;
-    final status = !available
+    final failure = refresh.hasError && !refresh.isLoading
+        ? DataFailure.of(refresh.error)
+        : null;
+    final reasons = {
+      if (cacheError) DataFailure.cacheRead.label,
+      if (failure != null) failure.label,
+    };
+    final status = reasons.isNotEmpty
+        ? '${reasons.join(' · ')}${last == null ? '' : ' · 上次成功同步 $last'}'
+        : !available
         ? '$label待接入'
         : restoring
         ? '正在自动恢复教务连接'
-        : needsLogin
-        ? '请重新连接教务${last == null ? '' : ' · 显示 $last 的缓存'}'
-        : failure == SchoolRequestFailure.denied
-        ? '教务暂未开放此查询${last == null ? '' : ' · 显示 $last 的缓存'}'
-        : refresh.hasError || cacheError
-        ? (last == null ? '$label失败，请重试' : '$label失败 · 显示 $last 的缓存')
         : refresh.isLoading
         ? (last == null ? '正在$label…' : '正在$label · 上次 $last')
         : (last == null ? '尚未$label' : '上次$label $last');
@@ -75,10 +75,14 @@ class SchoolSyncStatus extends StatelessWidget {
           const SizedBox(width: 7),
         ],
         Expanded(child: Text(status, style: style)),
-        if (needsLogin ||
-            failure == SchoolRequestFailure.unavailable ||
-            failure == SchoolRequestFailure.sessionRejected)
-          ?reconnect,
+        if (available && failure?.reconnect == true && !restoring) ?reconnect,
+        if (failure == DataFailure.verification ||
+            failure == DataFailure.unsupported)
+          TextButton(
+            onPressed: () =>
+                openOfficialPage(context, schoolWebEntry.toString()),
+            child: const Text('打开官方教务'),
+          ),
       ],
     );
   }

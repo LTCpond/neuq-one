@@ -1,3 +1,5 @@
+import 'package:neuq_one/core/network/data_failure.dart';
+
 import 'dart:async';
 
 import 'package:drift/native.dart';
@@ -16,6 +18,22 @@ import 'package:neuq_one/features/timetable/domain/timetable.dart';
 import 'fixtures/plan_completion.dart';
 
 void main() {
+  test('corrupt local snapshots surface as local read failures', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final repo = SchoolDataRepository(db);
+    await db
+        .into(db.schoolCacheRows)
+        .insert(
+          SchoolCacheRow(
+            id: 'grades',
+            payload: '{invalid',
+            syncedAt: DateTime.utc(2026),
+          ),
+        );
+    await expectLater(repo.watchGrades().first, throwsA(DataFailure.cacheRead));
+  });
+
   test('published periods cover all twelve teaching slots and breaks', () {
     expect(neuqPeriods, hasLength(12));
     expect(neuqPeriods[1], (start: 530, end: 575));

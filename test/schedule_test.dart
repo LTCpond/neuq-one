@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neuq_one/core/database/app_database.dart';
 import 'package:neuq_one/core/database/school_data.dart';
+import 'package:neuq_one/core/network/data_failure.dart';
 import 'package:neuq_one/core/time/campus_clock.dart';
 import 'package:neuq_one/features/exams/data/exam_conflict_reminders.dart';
 import 'package:neuq_one/features/exams/domain/exam.dart';
@@ -381,6 +382,15 @@ void main() {
     ]);
     expect(activeOnly.fetchedSemesters, {_term.id});
 
+    source.bySemester[history.id] = [];
+    source.blankResponse = true;
+    await repository.refreshTimetableTerm(source, history.id);
+    final firstEmpty = (await repository.watchTimetable().first)!;
+    expect(firstEmpty.fetchedSemesters, {_term.id, history.id});
+    expect(firstEmpty.data.courses.single.id, activeCourse.id);
+
+    source.bySemester[history.id] = [historyCourse];
+    source.blankResponse = false;
     await repository.refreshTimetableTerm(source, history.id);
     final merged = (await repository.watchTimetable().first)!;
     expect(merged.data.courses.map((course) => course.id).toSet(), {
@@ -403,6 +413,23 @@ void main() {
     final retained = (await repository.watchTimetable().first)!;
     expect(retained.data.courses, hasLength(2));
     expect(retained.fetchedSemesters, {_term.id, history.id});
+
+    source.fail = false;
+    source.bySemester[history.id] = [];
+    source.blankResponse = true;
+    await expectLater(
+      repository.refreshTimetableTerm(source, history.id),
+      throwsA(DataFailure.unavailable),
+    );
+    expect(
+      (await repository.watchTimetable().first)!.revision,
+      retained.revision,
+    );
+    source.blankResponse = false;
+    await repository.refreshTimetableTerm(source, history.id);
+    final empty = (await SchoolDataRepository(db).watchTimetable().first)!;
+    expect(empty.data.courses.single.id, activeCourse.id);
+    expect(empty.fetchedSemesters, {_term.id, history.id});
   });
 
   test('通知只记录有效更新引入的冲突，支持重启、解除、拒绝权限和关闭设置', () {
@@ -485,6 +512,7 @@ class _TermSource implements SchoolDataSource {
   final Map<String, List<Course>> bySemester;
   final String active;
   bool fail = false;
+  bool blankResponse = false;
 
   @override
   Future<SchoolTermTimetable> fetchTimetable({String? semesterId}) async {
@@ -498,6 +526,7 @@ class _TermSource implements SchoolDataSource {
       semesters: catalog,
       semester: term,
       courses: bySemester[id] ?? const [],
+      blankResponse: blankResponse,
     );
   }
 
