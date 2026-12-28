@@ -99,7 +99,7 @@ class WeekMenu extends StatelessWidget {
       ],
     );
     if (term == null) return heading;
-    return PopupMenuButton<int>(
+    return LiquidGlassPopupMenuButton<int>(
       tooltip: '选择教学周',
       initialValue: week,
       position: PopupMenuPosition.under,

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/time/neuq_periods.dart';
 import '../../../core/widgets/editor.dart';
@@ -202,9 +203,10 @@ class _LocalCourseEditorPageState extends ConsumerState<LocalCourseEditorPage> {
   Future<bool> _confirmConflicts(List<CourseConflict> conflicts) async =>
       await showDialog<bool>(
         context: context,
+        barrierColor: glassModalBarrierColor(context),
         builder: (context) {
           final colors = Theme.of(context).colorScheme;
-          return AlertDialog(
+          return LiquidGlassDialog(
             title: const Text('课程时间冲突'),
             content: SizedBox(
               width: 420,

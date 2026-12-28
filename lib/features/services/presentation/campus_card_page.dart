@@ -7,6 +7,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../../core/auth/neuq_login_protocol.dart' show campusCardCasService;
 import '../../../core/network/official_browser.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/widgets/campus_components.dart';
 import '../../../core/widgets/screen.dart';
 import '../data/campus_card_balance.dart';
@@ -161,7 +162,8 @@ class _CampusCardWebViewState extends ConsumerState<_CampusCardWebView> {
   Future<void> _showWeChatScan() async {
     final open = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      barrierColor: glassModalBarrierColor(context),
+      builder: (context) => LiquidGlassDialog(
         title: const Text('校园卡扫一扫'),
         content: const Text('请在微信搜索「东秦校园卡」小程序，打开后使用小程序内的「扫一扫」。'),
         actions: [

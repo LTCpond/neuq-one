@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/school_data.dart';
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/neuq_periods.dart';
 import '../../../core/widgets/screen.dart';
 import '../data/local_timetable.dart';
@@ -226,7 +227,7 @@ class _CourseManagementPageState extends ConsumerState<CourseManagementPage> {
                   )
                 else ...[
                   Card(
-                    child: PopupMenuButton<String>(
+                    child: LiquidGlassPopupMenuButton<String>(
                       tooltip: '切换学期',
                       enabled: terms.length > 1,
                       initialValue: semester.id,

@@ -246,7 +246,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
             const SizedBox(width: 8),
           ],
           if (semester != null || sourceReady)
-            PopupMenuButton<String>(
+            LiquidGlassPopupMenuButton<String>(
               tooltip: '课表选项',
               onSelected: (value) {
                 switch (value) {

@@ -555,7 +555,7 @@ class _MailboxState extends State<_Mailbox> {
                     isLoading: _busy,
                     onPressed: _load,
                   ),
-                  PopupMenuButton<String>(
+                  LiquidGlassPopupMenuButton<String>(
                     tooltip: '邮箱设置',
                     icon: const Icon(Icons.account_circle_outlined),
                     enabled: !_busy,

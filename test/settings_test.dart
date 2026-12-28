@@ -295,6 +295,77 @@ void main() {
     );
 
     testWidgets(
+      'Liquid Glass dialogs and popup menus stay translucent frosted glass in $brightness',
+      (tester) async {
+        final theme = liquidGlassTheme(brightness);
+        final glass = theme.extension<GlassPalette>()!;
+        expect(glass.fill(4).a, lessThan(.70));
+        expect(theme.popupMenuTheme.color!.a, lessThan(.90));
+        expect(theme.dialogTheme.backgroundColor!.a, lessThan(.90));
+        expect(theme.canvasColor.a, lessThan(.90));
+
+        String? picked;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: Builder(
+                builder: (context) => glassEnvironment(context, child),
+              ),
+            ),
+            home: Scaffold(
+              body: Center(
+                child: LiquidGlassPopupMenuButton<String>(
+                  tooltip: '选择学期',
+                  initialValue: 'term-1',
+                  position: PopupMenuPosition.under,
+                  onSelected: (value) => picked = value,
+                  itemBuilder: (_) => const [
+                    CheckedPopupMenuItem<String>(
+                      value: 'term-1',
+                      checked: true,
+                      child: Text('2025-2026 秋季'),
+                    ),
+                    CheckedPopupMenuItem<String>(
+                      value: 'term-2',
+                      checked: false,
+                      child: Text('2025-2026 春季'),
+                    ),
+                  ],
+                  child: const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('当前学期'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('选择学期'));
+        await tester.pumpAndSettle();
+
+        final springItem = find.widgetWithText(
+          CheckedPopupMenuItem<String>,
+          '2025-2026 春季',
+        );
+        expect(springItem, findsOneWidget);
+        expect(
+          tester
+              .widgetList<LiquidGlassSurface>(find.byType(LiquidGlassSurface))
+              .any((surface) => surface.layer == GlassLayer.modal),
+          isTrue,
+        );
+
+        await tester.tap(springItem);
+        await tester.pumpAndSettle();
+        expect(picked, 'term-2');
+      },
+    );
+
+    testWidgets(
       'Liquid Glass floating dock supports spring tap flight and horizontal drag scrubbing in $brightness',
       (tester) async {
         var selectedIndex = 0;

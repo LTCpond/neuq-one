@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/editor.dart';
 import '../domain/timetable.dart';
@@ -16,6 +17,7 @@ Future<void> editSemester(
   var start = semester?.start ?? calendarDate(today);
   return showDialog<void>(
     context: context,
+    barrierColor: glassModalBarrierColor(context),
     builder: (context) => StatefulBuilder(
       builder: (context, update) => RecordEditor(
         title: semester == null ? '新增学期' : '编辑学期',

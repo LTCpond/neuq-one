@@ -305,5 +305,55 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'Liquid Glass course tiles use the continuous glass rim in $brightness',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final course = Course(
+          id: 'glass-course',
+          semesterId: _term.id,
+          name: '高等数学',
+          teacher: '王老师',
+          room: '工学馆 101',
+          weekday: DateTime.monday,
+          startMinute: 480,
+          endMinute: 575,
+          weeks: const [1],
+          colorIndex: 0,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: liquidGlassTheme(brightness),
+            home: Scaffold(
+              body: WeekTimetable(
+                semester: _term,
+                week: 1,
+                today: _date(30),
+                timetable: Timetable([_term], [course]),
+                onWeekChanged: (_) {},
+                onCourse: (_) {},
+                onDate: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final tile = tester.widget<Material>(
+          find.byKey(const ValueKey('timetable-course-glass-course')),
+        );
+        expect(tile.borderRadius, isNull);
+        expect(tile.shape, isA<RoundedRectangleBorder>());
+        expect(
+          (tile.shape! as RoundedRectangleBorder).borderRadius,
+          BorderRadius.circular(8),
+        );
+      },
+    );
   }
 }

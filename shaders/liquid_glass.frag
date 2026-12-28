@@ -218,17 +218,18 @@ void main() {
     refracted = mix(refracted, vec3(0.0), 0.075 * u_press * depth * depth * topBias);
   }
 
-  // Anisotropic 135-deg Fresnel specular catch + opposite internal caustic glint.
+  // Smooth continuous Fresnel glass rim with gentle overhead sheen so wide
+  // bars/pills and taller surfaces stay evenly lit along all sides without
+  // dark gaps in the middle or isolated hotspots at opposite ends.
   if (edgeT > 0.001) {
     float rimSharp = pow(edgeT, 4.8);
     float rimSoft = pow(edgeT, 2.2) * (1.0 - rimSharp * 0.42);
-    const vec2 lightDir = vec2(-0.70710678, -0.70710678);
-    float topSpec = pow(max(dot(normal2, lightDir), 0.0), 2.1);
-    float bottomCaustic = pow(max(dot(normal2, -lightDir), 0.0), 2.5);
+    const vec2 lightDir = vec2(0.0, -1.0);
+    float topSpec = pow(max(dot(normal2, lightDir), 0.0), 1.6);
     float fresnel = (1.0 - normalZ) * rimSoft * 0.14;
 
-    float specular = rimSharp * (0.06 + topSpec * 0.42 + bottomCaustic * 0.24) +
-                     rimSoft * (topSpec * 0.08 + bottomCaustic * 0.04) +
+    float specular = rimSharp * (0.18 + topSpec * 0.18) +
+                     rimSoft * (0.03 + topSpec * 0.04) +
                      fresnel;
 
     // Tint highlights subtly with saturated backdrop colors for optical realism.

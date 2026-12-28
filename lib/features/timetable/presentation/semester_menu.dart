@@ -27,7 +27,7 @@ class SemesterMenu extends StatelessWidget {
     final glass = theme.extension<GlassPalette>();
     final selectedName = selected?.name ?? '全部学期';
     final (year, name) = _semesterLabel(selectedName);
-    return PopupMenuButton<String>(
+    return LiquidGlassPopupMenuButton<String>(
       tooltip: '选择学期',
       initialValue: selected?.id ?? _allSemesters,
       onSelected: (id) {

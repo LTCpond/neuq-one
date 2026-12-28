@@ -1052,6 +1052,7 @@ Future<void> showGradeEditor(
   var format = grade?.format ?? ScoreFormat.numeric;
   return showDialog<void>(
     context: context,
+    barrierColor: glassModalBarrierColor(context),
     builder: (context) => StatefulBuilder(
       builder: (context, update) => RecordEditor(
         title: grade == null ? '录入成绩' : '编辑成绩',

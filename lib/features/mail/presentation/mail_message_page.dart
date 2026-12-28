@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
 import '../../../core/widgets/editor.dart';
 import '../../../core/widgets/responsive.dart';
@@ -62,17 +63,29 @@ class _MailMessagePageState extends State<MailMessagePage> {
   Future<void> _move() async {
     final destination = await showDialog<MailFolder>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('移动到文件夹'),
-        children: [
+      barrierColor: glassModalBarrierColor(context),
+      builder: (context) {
+        final glass = Theme.of(context).extension<GlassPalette>();
+        final options = [
           for (final folder in widget.folders)
             if (folder.id != id.folder)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, folder),
                 child: Text(folder.name),
               ),
-        ],
-      ),
+        ];
+        if (glass != null) {
+          return LiquidGlassDialog(
+            title: const Text('移动到文件夹'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: options,
+            ),
+          );
+        }
+        return SimpleDialog(title: const Text('移动到文件夹'), children: options);
+      },
     );
     if (destination != null && mounted) {
       await _act(() => widget.repository.move(id, destination.id), back: true);

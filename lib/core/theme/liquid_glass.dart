@@ -87,13 +87,13 @@ enum GlassLayer {
     shadowOffsetY: 10,
   ),
 
-  /// Modal dialogs, course/grade detail popups and bottom sheets: high-legibility
-  /// silky frosted glass with deeper blur and higher opacity so busy backgrounds
-  /// never interfere with reading text.
+  /// Modal dialogs, course/grade detail popups, dropdown menus and bottom
+  /// sheets: translucent silky frosted glass with deeper blur so background
+  /// tones softly shine through while text stays crisp and easy to read.
   modal(
     level: 4,
-    blur: 20.0,
-    saturation: 1.25,
+    blur: 24.0,
+    saturation: 1.30,
     refract: 0,
     chroma: 0,
     zoom: 0,
@@ -507,7 +507,10 @@ ThemeData _buildGlassTheme(Brightness brightness, bool opaque) {
     );
   }
 
-  final popupBg = Color.alphaBlend(glass.fill(4), glass.base);
+  final popupBg = opaque
+      ? glass.fill(4)
+      : glass.face.withValues(alpha: dark ? .82 : .84);
+  final pickerBg = Color.alphaBlend(glass.fill(4), glass.base);
   const liquidTransitions = PageTransitionsTheme(
     builders: {
       TargetPlatform.android: _LiquidGlassPageTransitionsBuilder(),
@@ -520,6 +523,7 @@ ThemeData _buildGlassTheme(Brightness brightness, bool opaque) {
 
   return base.copyWith(
     colorScheme: colors,
+    canvasColor: popupBg,
     scaffoldBackgroundColor: Colors.transparent,
     pageTransitionsTheme: liquidTransitions,
     filledButtonTheme: FilledButtonThemeData(
@@ -543,16 +547,16 @@ ThemeData _buildGlassTheme(Brightness brightness, bool opaque) {
       shape: glass.shape(24),
     ),
     datePickerTheme: DatePickerThemeData(
-      backgroundColor: popupBg,
+      backgroundColor: pickerBg,
       surfaceTintColor: Colors.transparent,
       shadowColor: glass.shadow,
       shape: glass.shape(24),
       dividerColor: line,
-      rangePickerBackgroundColor: popupBg,
+      rangePickerBackgroundColor: pickerBg,
       rangePickerSurfaceTintColor: Colors.transparent,
     ),
     timePickerTheme: TimePickerThemeData(
-      backgroundColor: popupBg,
+      backgroundColor: pickerBg,
       shape: glass.shape(24),
     ),
     popupMenuTheme: PopupMenuThemeData(
@@ -635,11 +639,10 @@ ThemeData _buildGlassTheme(Brightness brightness, bool opaque) {
 }
 
 /// Liquid glass optical meniscus rim:
-/// - NO uniform 360-degree chalky white ring and NO dark/colored bottom shade.
 /// - Whisper-thin neutral contact edge for clean silhouette definition.
-/// - Crisp top-left incident specular meniscus + opposite bottom-right
-///   refracted caustic exit gleam (pure neutral white, fading cleanly to zero
-///   along the flanks).
+/// - Continuous, monotonic top-to-bottom glass rim with a gentle overhead
+///   sheen and no middle dip, so wide pills, tall timetable course tiles and
+///   cards all stay evenly lit along every edge.
 class _GlassEdge extends RoundedRectangleBorder {
   _GlassEdge(this.glass, [BorderRadiusGeometry? borderRadius])
     : super(borderRadius: borderRadius ?? BorderRadius.circular(20));
@@ -664,7 +667,7 @@ class _GlassEdge extends RoundedRectangleBorder {
     }
 
     // 1. Hairline neutral contact contour so ultra-clear crystal edges remain
-    //    crisp over bright backgrounds without forming a white ring.
+    //    crisp over bright backgrounds without forming a heavy outline.
     canvas.drawRRect(
       outer.deflate(.35),
       Paint()
@@ -675,34 +678,31 @@ class _GlassEdge extends RoundedRectangleBorder {
         ),
     );
 
-    // 2. Primary directional top-left specular meniscus + opposite bottom-right
-    //    internal caustic exit gleam (pure neutral white, transparent flanks).
+    // 2. Continuous monotonic top-lit rim: stays consistently visible across
+    //    all four edges without dipping in the middle or peaking at both ends,
+    //    working cleanly for both wide pills and tall timetable course blocks.
     final meniscus = outer.deflate(.65);
     final specular = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
       colors: glass.isDark
           ? [
-              Colors.white.withValues(alpha: .46),
-              Colors.white.withValues(alpha: .12),
-              Colors.white.withValues(alpha: 0.0),
-              Colors.white.withValues(alpha: 0.0),
-              Colors.white.withValues(alpha: .22),
+              Colors.white.withValues(alpha: .26),
+              Colors.white.withValues(alpha: .19),
+              Colors.white.withValues(alpha: .16),
             ]
           : [
-              Colors.white.withValues(alpha: .88),
-              Colors.white.withValues(alpha: .22),
-              Colors.white.withValues(alpha: 0.0),
-              Colors.white.withValues(alpha: 0.0),
-              Colors.white.withValues(alpha: .54),
+              Colors.white.withValues(alpha: .62),
+              Colors.white.withValues(alpha: .48),
+              Colors.white.withValues(alpha: .42),
             ],
-      stops: const [0.0, 0.24, 0.46, 0.72, 1.0],
+      stops: const [0.0, 0.5, 1.0],
     );
     canvas.drawRRect(
       meniscus,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.1
+        ..strokeWidth = 1.0
         ..shader = specular.createShader(rect),
     );
   }
@@ -809,11 +809,11 @@ class GlassPalette extends ThemeExtension<GlassPalette> {
       };
     }
     // Pure colorless liquid-crystal transparency for panels & floating bars,
-    // plus crisp high-legibility frosted glass for modals (level 4).
-    // 1: panel (8%/6%), 2: controls (12%/10%), 3: floating dock (6%/5%), 4: modal (80%/84%).
+    // plus translucent silky frosted glass for modals and menus (level 4).
+    // 1: panel (8%/6%), 2: controls (12%/10%), 3: floating dock (6%/5%), 4: modal (58%/62%).
     final alphas = isDark
-        ? const [0.0, .06, .10, .05, .84]
-        : const [0.0, .08, .12, .06, .80];
+        ? const [0.0, .06, .10, .05, .62]
+        : const [0.0, .08, .12, .06, .58];
     return face.withValues(alpha: alphas[level.clamp(0, 4)]);
   }
 
@@ -845,7 +845,7 @@ class GlassPalette extends ThemeExtension<GlassPalette> {
       );
     }
     if (level >= 4) {
-      final topSheen = Colors.white.withValues(alpha: isDark ? .07 : .18);
+      final topSheen = Colors.white.withValues(alpha: isDark ? .06 : .14);
       return LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
@@ -1507,7 +1507,7 @@ Color glassModalSheetBackground(BuildContext context) {
 Color glassModalBarrierColor(BuildContext context) {
   final glass = Theme.of(context).extension<GlassPalette>();
   if (glass == null) return const Color(0x55111B2F);
-  return glass.isDark ? const Color(0x88020610) : const Color(0x420D182E);
+  return glass.isDark ? const Color(0x64020610) : const Color(0x300D182E);
 }
 
 /// Wraps modal bottom sheet content in a `GlassLayer.modal` frosted glass
@@ -1617,7 +1617,9 @@ class LiquidGlassDialog extends StatelessWidget {
     return Dialog(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
       elevation: 0,
+      shape: const RoundedRectangleBorder(),
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 280, maxWidth: 440),
@@ -1657,6 +1659,267 @@ class LiquidGlassDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Drop-in replacement for [PopupMenuButton] that renders the standard Material
+/// popup menu in the default NEUQ theme and a real blurred `GlassLayer.modal`
+/// frosted glass menu in Liquid Glass (preserving [PopupMenuItem] and
+/// [CheckedPopupMenuItem] semantics and interactions).
+class LiquidGlassPopupMenuButton<T> extends StatelessWidget {
+  const LiquidGlassPopupMenuButton({
+    super.key,
+    required this.itemBuilder,
+    this.initialValue,
+    this.onSelected,
+    this.tooltip,
+    this.enabled = true,
+    this.position,
+    this.borderRadius,
+    this.padding = const EdgeInsets.all(8.0),
+    this.iconSize,
+    this.icon,
+    this.child,
+  });
+
+  final PopupMenuItemBuilder<T> itemBuilder;
+  final T? initialValue;
+  final PopupMenuItemSelected<T>? onSelected;
+  final String? tooltip;
+  final bool enabled;
+  final PopupMenuPosition? position;
+  final BorderRadius? borderRadius;
+  final EdgeInsetsGeometry padding;
+  final double? iconSize;
+  final Widget? icon;
+  final Widget? child;
+
+  Future<void> _openGlassMenu(BuildContext context) async {
+    final items = itemBuilder(context);
+    if (items.isEmpty) return;
+
+    final button = context.findRenderObject()! as RenderBox;
+    final navigator = Navigator.of(context);
+    final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
+    final menuPosition = position ?? PopupMenuPosition.over;
+    final offset = menuPosition == PopupMenuPosition.under
+        ? Offset(0, button.size.height + 4)
+        : Offset.zero;
+    final anchor = RelativeRect.fromRect(
+      Rect.fromPoints(
+        button.localToGlobal(offset, ancestor: overlay),
+        button.localToGlobal(
+          button.size.bottomRight(Offset.zero) + offset,
+          ancestor: overlay,
+        ),
+      ),
+      Offset.zero & overlay.size,
+    );
+
+    final selected = await navigator.push<T>(
+      _LiquidGlassPopupMenuRoute<T>(
+        position: anchor,
+        items: items,
+        barrierLabel: MaterialLocalizations.of(context)
+            .modalBarrierDismissLabel,
+        capturedThemes: InheritedTheme.capture(
+          from: context,
+          to: navigator.context,
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    if (selected != null) {
+      onSelected?.call(selected);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = Theme.of(context).extension<GlassPalette>();
+    if (glass == null) {
+      return PopupMenuButton<T>(
+        itemBuilder: itemBuilder,
+        initialValue: initialValue,
+        onSelected: onSelected,
+        tooltip: tooltip,
+        enabled: enabled,
+        position: position,
+        borderRadius: borderRadius,
+        padding: padding,
+        iconSize: iconSize,
+        icon: icon,
+        child: child,
+      );
+    }
+
+    final tip = tooltip ?? MaterialLocalizations.of(context).showMenuTooltip;
+    if (child != null) {
+      return Tooltip(
+        message: tip,
+        child: InkWell(
+          onTap: enabled ? () => _openGlassMenu(context) : null,
+          canRequestFocus: enabled,
+          borderRadius: borderRadius,
+          child: child,
+        ),
+      );
+    }
+
+    return IconButton(
+      icon: icon ?? Icon(Icons.adaptive.more),
+      padding: padding,
+      iconSize: iconSize,
+      tooltip: tip,
+      onPressed: enabled ? () => _openGlassMenu(context) : null,
+    );
+  }
+}
+
+class _LiquidGlassPopupMenuRoute<T> extends PopupRoute<T> {
+  _LiquidGlassPopupMenuRoute({
+    required this.position,
+    required this.items,
+    required this.barrierLabel,
+    required this.capturedThemes,
+  });
+
+  final RelativeRect position;
+  final List<PopupMenuEntry<T>> items;
+  @override
+  final String barrierLabel;
+  final CapturedThemes capturedThemes;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 200);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 140);
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final mediaQuery = MediaQuery.of(context);
+    final alignRight = position.left > position.right;
+    final align = alignRight ? Alignment.topRight : Alignment.topLeft;
+    final disableMotion = CampusMotion.disabled(context);
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+
+    Widget menu = Semantics(
+      role: ui.SemanticsRole.menu,
+      scopesRoute: true,
+      namesRoute: true,
+      explicitChildNodes: true,
+      label: MaterialLocalizations.of(context).popupMenuLabel,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 112, maxWidth: 280),
+        child: LiquidGlassSurface(
+          layer: GlassLayer.modal,
+          radius: 18,
+          child: Material(
+            type: MaterialType.transparency,
+            child: IntrinsicWidth(
+              stepWidth: 56.0,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: ListBody(children: items),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (!disableMotion) {
+      menu = FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+          alignment: align,
+          child: menu,
+        ),
+      );
+    }
+
+    return capturedThemes.wrap(
+      MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        removeBottom: true,
+        removeLeft: true,
+        removeRight: true,
+        child: CustomSingleChildLayout(
+          delegate: _GlassPopupMenuLayoutDelegate(
+            position: position,
+            padding: mediaQuery.padding,
+          ),
+          child: menu,
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassPopupMenuLayoutDelegate extends SingleChildLayoutDelegate {
+  _GlassPopupMenuLayoutDelegate({
+    required this.position,
+    required this.padding,
+  });
+
+  final RelativeRect position;
+  final EdgeInsets padding;
+
+  static const double _margin = 8.0;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final maxWidth = math.max(
+      0.0,
+      constraints.maxWidth - padding.horizontal - _margin * 2,
+    );
+    final maxHeight = math.max(
+      0.0,
+      constraints.maxHeight - padding.vertical - _margin * 2,
+    );
+    return BoxConstraints.loose(Size(maxWidth, maxHeight));
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final minX = padding.left + _margin;
+    final maxX = math.max(
+      minX,
+      size.width - padding.right - _margin - childSize.width,
+    );
+    final preferredX = position.left > position.right
+        ? size.width - position.right - childSize.width
+        : position.left;
+    final x = preferredX.clamp(minX, maxX);
+
+    final minY = padding.top + _margin;
+    final maxY = math.max(
+      minY,
+      size.height - padding.bottom - _margin - childSize.height,
+    );
+    final y = position.top.clamp(minY, maxY);
+    return Offset(x, y);
+  }
+
+  @override
+  bool shouldRelayout(_GlassPopupMenuLayoutDelegate oldDelegate) =>
+      position != oldDelegate.position || padding != oldDelegate.padding;
 }
 
 Widget glassEnvironment(BuildContext context, Widget? child) {

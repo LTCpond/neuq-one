@@ -345,7 +345,7 @@ class _ExamCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  PopupMenuButton<_ExamAction>(
+                  LiquidGlassPopupMenuButton<_ExamAction>(
                     tooltip: '考试选项',
                     padding: EdgeInsets.zero,
                     iconSize: 20,
