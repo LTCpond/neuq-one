@@ -161,6 +161,7 @@ class _ExamEditorState extends ConsumerState<_ExamEditor> {
       initialDate: _date,
       firstDate: DateTime(2000),
       lastDate: DateTime(2100, 12, 31),
+      barrierColor: glassModalBarrierColor(context),
     );
     if (picked != null && mounted) {
       setState(() => _date = calendarDate(picked));

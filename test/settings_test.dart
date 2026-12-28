@@ -9,6 +9,7 @@ import 'package:neuq_one/core/storage/settings.dart';
 import 'package:neuq_one/core/theme/app_theme.dart';
 import 'package:neuq_one/core/theme/theme_presets.dart';
 import 'package:neuq_one/core/theme/liquid_glass.dart';
+import 'package:neuq_one/core/widgets/editor.dart';
 import 'package:neuq_one/features/grades/domain/plan_completion.dart';
 import 'package:neuq_one/features/grades/presentation/plan_completion/plan_progress_card.dart';
 import 'package:neuq_one/features/theme/presentation/theme_settings_page.dart';
@@ -290,6 +291,76 @@ void main() {
               .any((surface) => surface.layer == GlassLayer.modal),
           isTrue,
         );
+      },
+    );
+
+    testWidgets(
+      'Liquid Glass date and time pickers use opaque high-contrast backgrounds in $brightness',
+      (tester) async {
+        final theme = liquidGlassTheme(brightness);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: Builder(
+                builder: (context) => glassEnvironment(context, child),
+              ),
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Column(
+                  children: [
+                    TextButton(
+                      onPressed: () => showDatePicker(
+                        context: context,
+                        initialDate: DateTime(2026, 12, 28),
+                        firstDate: DateTime(2000),
+                        lastDate: DateTime(2100),
+                      ),
+                      child: const Text('选日期'),
+                    ),
+                    TextButton(
+                      onPressed: () => pickCampusTime(context, 9 * 60),
+                      child: const Text('选时间'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        double contrastOf(Color bg, Color fg) {
+          final a = bg.computeLuminance();
+          final b = fg.computeLuminance();
+          return a >= b ? (a + .05) / (b + .05) : (b + .05) / (a + .05);
+        }
+
+        await tester.tap(find.text('选日期'));
+        await tester.pumpAndSettle();
+        final dateDialog = tester.widget<Dialog>(find.byType(Dialog));
+        expect(dateDialog.backgroundColor, isNotNull);
+        expect(dateDialog.backgroundColor!.a, 1.0);
+        expect(
+          contrastOf(dateDialog.backgroundColor!, theme.colorScheme.onSurface),
+          greaterThanOrEqualTo(4.5),
+        );
+        Navigator.of(tester.element(find.byType(Dialog))).pop();
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('选时间'));
+        await tester.pumpAndSettle();
+        final timeDialog = tester.widget<Dialog>(find.byType(Dialog));
+        expect(timeDialog.backgroundColor, isNotNull);
+        expect(timeDialog.backgroundColor!.a, 1.0);
+        expect(
+          contrastOf(timeDialog.backgroundColor!, theme.colorScheme.onSurface),
+          greaterThanOrEqualTo(4.5),
+        );
+        Navigator.of(tester.element(find.byType(Dialog))).pop();
+        await tester.pumpAndSettle();
       },
     );
   }

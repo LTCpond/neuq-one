@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:neuq_one/core/theme/app_theme.dart';
+import 'package:neuq_one/core/theme/liquid_glass.dart';
 import 'package:neuq_one/core/time/campus_clock.dart';
 import 'package:neuq_one/features/exams/domain/exam.dart';
 import 'package:neuq_one/features/timetable/domain/schedule.dart';
@@ -246,4 +247,63 @@ void main() {
     expect(_markerColor(tester, 0), examPalette(Brightness.dark).border);
     expect(tester.takeException(), isNull);
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'Liquid Glass timetable grid lines stay subtle in ${brightness.name}',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: liquidGlassTheme(brightness),
+            home: Scaffold(
+              body: WeekTimetable(
+                semester: _term,
+                week: 1,
+                today: _date(30),
+                timetable: Timetable([_term], const []),
+                onWeekChanged: (_) {},
+                onCourse: (_) {},
+                onDate: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final majorPeriod = tester.widget<Container>(
+          find.byKey(const ValueKey('timetable-period-1')),
+        );
+        final minorPeriod = tester.widget<Container>(
+          find.byKey(const ValueKey('timetable-period-2')),
+        );
+        final majorTop =
+            ((majorPeriod.decoration! as BoxDecoration).border! as Border).top;
+        final minorTop =
+            ((minorPeriod.decoration! as BoxDecoration).border! as Border).top;
+        expect(majorTop.color.a, lessThanOrEqualTo(.15));
+        expect(minorTop.color.a, lessThanOrEqualTo(.10));
+        expect(majorTop.width, lessThan(1.0));
+        expect(minorTop.width, lessThan(.65));
+
+        final dayColumns = tester
+            .widgetList<AnimatedContainer>(find.byType(AnimatedContainer))
+            .map((widget) => widget.decoration)
+            .whereType<BoxDecoration>()
+            .map((decoration) => decoration.border)
+            .whereType<Border>()
+            .where((border) => border.left != BorderSide.none)
+            .toList();
+        expect(dayColumns, isNotEmpty);
+        for (final border in dayColumns) {
+          expect(border.left.color.a, lessThanOrEqualTo(.10));
+          expect(border.left.width, lessThan(1.0));
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

@@ -580,7 +580,9 @@ class _PeriodNumber extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = theme.extension<GlassPalette>();
     final clockStyle = TextStyle(
       fontSize: 8,
       height: 1.35,
@@ -595,7 +597,7 @@ class _PeriodNumber extends StatelessWidget {
       width: double.infinity,
       height: height,
       decoration: BoxDecoration(
-        border: _rowBorder(colors, period - 1, showGridLines),
+        border: _rowBorder(colors, period - 1, showGridLines, glass: glass),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -665,10 +667,10 @@ class _DayColumn extends StatelessWidget {
       curve: CampusMotion.easeOutCurve,
       decoration: BoxDecoration(
         border: Border(
-          left: BorderSide(
-            color: appearance.showGridLines
-                ? colors.outlineVariant.withValues(alpha: .55)
-                : Colors.transparent,
+          left: _columnBorderSide(
+            colors,
+            appearance.showGridLines,
+            glass: glass,
           ),
         ),
         color: columnHighlight,
@@ -782,6 +784,7 @@ class _DayColumn extends StatelessWidget {
                               colors,
                               index,
                               appearance.showGridLines,
+                              glass: glass,
                             ),
                           ),
                         ),
@@ -923,12 +926,56 @@ class _ExamGridBlock extends StatelessWidget {
   }
 }
 
-Border _rowBorder(ColorScheme colors, int index, bool showGridLines) => Border(
-  top: BorderSide(
-    color: showGridLines ? colors.outlineVariant : Colors.transparent,
-    width: index == 0 || index == 4 || index == 8 ? 1.2 : .65,
-  ),
-);
+BorderSide _columnBorderSide(
+  ColorScheme colors,
+  bool showGridLines, {
+  GlassPalette? glass,
+}) {
+  if (!showGridLines) {
+    return const BorderSide(color: Colors.transparent);
+  }
+  if (glass == null) {
+    return BorderSide(color: colors.outlineVariant.withValues(alpha: .55));
+  }
+  final color = glass.opaque
+      ? colors.outlineVariant.withValues(alpha: glass.isDark ? .26 : .16)
+      : (glass.isDark
+            ? Colors.white.withValues(alpha: .06)
+            : colors.onSurface.withValues(alpha: .055));
+  return BorderSide(color: color, width: .6);
+}
+
+Border _rowBorder(
+  ColorScheme colors,
+  int index,
+  bool showGridLines, {
+  GlassPalette? glass,
+}) {
+  final major = index == 0 || index == 4 || index == 8;
+  if (!showGridLines) {
+    return Border(
+      top: BorderSide(
+        color: Colors.transparent,
+        width: glass != null ? (major ? .85 : .55) : (major ? 1.2 : .65),
+      ),
+    );
+  }
+  if (glass == null) {
+    return Border(
+      top: BorderSide(color: colors.outlineVariant, width: major ? 1.2 : .65),
+    );
+  }
+  final color = glass.opaque
+      ? colors.outlineVariant.withValues(
+          alpha: glass.isDark ? (major ? .42 : .24) : (major ? .26 : .15),
+        )
+      : (glass.isDark
+            ? Colors.white.withValues(alpha: major ? .12 : .06)
+            : colors.onSurface.withValues(alpha: major ? .11 : .06));
+  return Border(
+    top: BorderSide(color: color, width: major ? .85 : .55),
+  );
+}
 
 class _CourseBlock extends StatelessWidget {
   const _CourseBlock({

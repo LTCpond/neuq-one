@@ -124,6 +124,7 @@ Future<TimeOfDay?> pickCampusTime(BuildContext context, int minute) =>
     showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: minute ~/ 60, minute: minute % 60),
+      barrierColor: glassModalBarrierColor(context),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
         child: child!,

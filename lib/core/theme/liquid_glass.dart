@@ -527,6 +527,19 @@ ThemeData _buildGlassTheme(Brightness brightness, bool opaque) {
       surfaceTintColor: Colors.transparent,
       shape: glass.shape(24),
     ),
+    datePickerTheme: DatePickerThemeData(
+      backgroundColor: popupBg,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: glass.shadow,
+      shape: glass.shape(24),
+      dividerColor: line,
+      rangePickerBackgroundColor: popupBg,
+      rangePickerSurfaceTintColor: Colors.transparent,
+    ),
+    timePickerTheme: TimePickerThemeData(
+      backgroundColor: popupBg,
+      shape: glass.shape(24),
+    ),
     popupMenuTheme: PopupMenuThemeData(
       color: popupBg,
       surfaceTintColor: Colors.transparent,
