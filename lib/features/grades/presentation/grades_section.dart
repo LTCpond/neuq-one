@@ -19,7 +19,6 @@ import '../../../core/widgets/school_sync_status.dart';
 import '../../timetable/data/local_timetable.dart';
 import '../../timetable/domain/timetable.dart';
 import '../../timetable/presentation/semester_menu.dart';
-import '../../timetable/presentation/timetable_editors.dart';
 import '../data/local_grades.dart';
 import '../domain/grades.dart';
 import 'grades_view.dart';
@@ -34,8 +33,8 @@ class GradesSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final terms = ref.watch(timetableProvider);
     final semesters = ref.watch(gradeSemestersProvider);
-    final selection = ref.watch(gradesSemesterSelectionProvider);
-    final term = selectedGradeSemester(semesters, selection);
+    final term = ref.watch(selectedGradeSemesterProvider);
+    final allSemesters = term == null;
     final refreshKey = schoolRefreshProvider(SchoolDataSet.grades);
     final refresh = ref.watch(refreshKey);
     final sourceReady = ref.watch(schoolDataSourceProvider) != null;
@@ -59,12 +58,10 @@ class GradesSection extends ConsumerWidget {
       admissionYear ?? ref.watch(settingsProvider).value?.admissionYear ?? 2025,
     );
     final window = CampusWindow.of(context);
-    final rows = [...?gradeBook?.grades, ...?grades.value]
-        .where(
-          (grade) =>
-              !grade.demo && (term == null || grade.semesterId == term.id),
-        )
-        .toList();
+    final allRows = ref.watch(gradeRowsProvider);
+    final rows = term == null
+        ? allRows
+        : allRows.where((grade) => grade.semesterId == term.id).toList();
     final gradesBySemester = <String, List<Grade>>{};
     for (final grade in rows) {
       (gradesBySemester[grade.semesterId] ??= []).add(grade);
@@ -98,6 +95,15 @@ class GradesSection extends ConsumerWidget {
           selected: term?.id,
           termStart: term?.start,
         );
+    if (allRows.isEmpty &&
+        terms.hasValue &&
+        grades.hasValue &&
+        !waiting &&
+        !failed &&
+        !refresh.hasError &&
+        !restoring) {
+      return const Center(child: Text('暂无成绩'));
+    }
     final syncStatus = SchoolSyncStatus(
       available: sourceReady,
       refresh: refresh,
@@ -116,14 +122,14 @@ class GradesSection extends ConsumerWidget {
           summary: GradeSummary(rows, scale),
           scale: scale,
           fromSchool: fromSchool,
-          allSemesters: selection.allSemesters,
+          allSemesters: allSemesters,
           semesterGpa: gradeBook?.semesterGpa[term?.id],
           cumulativeGpa: gradeBook?.grades.isNotEmpty == true
               ? gradeBook?.cumulativeGpa
               : null,
           stacked: window.hasPanes,
           semesterGpaTrend: [
-            if (selection.allSemesters)
+            if (allSemesters)
               for (final semester in semesters.reversed)
                 if (gradesBySemester.containsKey(semester.id))
                   (
@@ -165,102 +171,67 @@ class GradesSection extends ConsumerWidget {
           DataPanel(
             value: terms,
             retry: () => ref.invalidate(timetableStreamProvider),
-            builder: (_) => semesters.isEmpty && sourceReady
-                ? waiting
-                      ? const LinearProgressIndicator()
-                      : failed || refresh.hasError
-                      ? const SizedBox.shrink()
-                      : const StatePanel(
-                          '暂无成绩',
-                          '教务尚未返回学期信息。',
-                          icon: Icons.school_outlined,
-                        )
-                : semesters.isEmpty
-                ? StatePanel(
-                    '先创建一个学期',
-                    '课表和成绩共享学期设置。',
-                    icon: Icons.school_outlined,
-                    action: FilledButton(
-                      onPressed: () => editSemester(
-                        context,
-                        ref.read(timetableRepositoryProvider),
-                      ),
-                      child: const Text('新增学期'),
+            builder: (_) => DataPanel(
+              value: grades,
+              retry: () => ref.invalidate(gradesProvider),
+              builder: (_) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!split) ...[...overview, const SizedBox(height: 18)],
+                  const CampusSectionHeading('课程成绩'),
+                  const SizedBox(height: 8),
+                  if (rows.isEmpty &&
+                      (allRows.isEmpty || (unconfirmed && fromSchool)))
+                    if (waiting)
+                      const LinearProgressIndicator()
+                    else
+                      const SizedBox.shrink()
+                  else if (rows.isEmpty)
+                    StatePanel(
+                      '此学期暂无成绩',
+                      fromSchool ? '当前教务快照无此学期成绩。' : '录入成绩后可查看平均分、学分和绩点。',
+                      icon: Icons.insights_outlined,
                     ),
-                  )
-                : DataPanel(
-                    value: grades,
-                    retry: () => ref.invalidate(gradesProvider),
-                    builder: (_) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (!split) ...[
-                          ...overview,
-                          const SizedBox(height: 18),
-                        ],
-                        const CampusSectionHeading('课程成绩'),
-                        const SizedBox(height: 8),
-                        if (rows.isEmpty &&
-                            unconfirmed &&
-                            (fromSchool || selection.allSemesters))
-                          if (waiting)
-                            const LinearProgressIndicator()
-                          else
-                            const SizedBox.shrink()
-                        else if (rows.isEmpty)
-                          StatePanel(
-                            selection.allSemesters ? '暂无成绩' : '此学期暂无成绩',
-                            switch ((selection.allSemesters, fromSchool)) {
-                              (true, _) => '可同步教务成绩，或选择本地学期录入成绩。',
-                              (_, true) => '当前教务快照无此学期成绩。',
-                              _ => '录入成绩后可查看平均分、学分和绩点。',
-                            },
-                            icon: Icons.insights_outlined,
+                  for (final semester in visibleSemesters)
+                    if (gradesBySemester[semester.id] case final grades?) ...[
+                      if (allSemesters)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4, bottom: 8),
+                          child: CampusSectionHeading(semester.name),
+                        ),
+                      if (window.hasRail)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: _GradesTable(
+                            grades: grades,
+                            onGrade: (grade) => _detail(
+                              context,
+                              grade,
+                              semester,
+                              scale,
+                              repository,
+                            ),
                           ),
-                        for (final semester in visibleSemesters)
-                          if (gradesBySemester[semester.id]
-                              case final grades?) ...[
-                            if (selection.allSemesters)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: 4,
-                                  bottom: 8,
-                                ),
-                                child: CampusSectionHeading(semester.name),
+                        )
+                      else
+                        for (final grade in grades)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _GradeTile(
+                              grade: grade,
+                              onTap: () => _detail(
+                                context,
+                                grade,
+                                semester,
+                                scale,
+                                repository,
                               ),
-                            if (window.hasRail)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: _GradesTable(
-                                  grades: grades,
-                                  onGrade: (grade) => _detail(
-                                    context,
-                                    grade,
-                                    semester,
-                                    scale,
-                                    repository,
-                                  ),
-                                ),
-                              )
-                            else
-                              for (final grade in grades)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: _GradeTile(
-                                    grade: grade,
-                                    onTap: () => _detail(
-                                      context,
-                                      grade,
-                                      semester,
-                                      scale,
-                                      repository,
-                                    ),
-                                  ),
-                                ),
-                          ],
-                      ],
-                    ),
-                  ),
+                            ),
+                          ),
+                    ],
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -275,8 +246,7 @@ class GradesActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final semesters = ref.watch(gradeSemestersProvider);
-    final selection = ref.watch(gradesSemesterSelectionProvider);
-    final term = selectedGradeSemester(semesters, selection);
+    final term = ref.watch(selectedGradeSemesterProvider);
     final controller = ref.read(gradesSemesterSelectionProvider.notifier);
     final refreshKey = schoolRefreshProvider(SchoolDataSet.grades);
     final refresh = ref.watch(refreshKey);
@@ -284,15 +254,13 @@ class GradesActions extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (semesters.isNotEmpty) ...[
-          SemesterMenu(
-            semesters: semesters,
-            selected: term,
-            onChanged: controller.selectSemester,
-            onSelectAll: controller.selectAll,
-          ),
-          const SizedBox(width: 6),
-        ],
+        SemesterMenu(
+          semesters: semesters,
+          selected: term,
+          onChanged: controller.selectSemester,
+          onSelectAll: controller.selectAll,
+        ),
+        const SizedBox(width: 6),
         CampusRefreshButton(
           tooltip: '刷新教务成绩',
           isLoading: sourceReady && refresh.isLoading,

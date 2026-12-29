@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/database/school_data.dart';
 import '../../../core/auth/school_auth.dart';
-import '../../../core/time/campus_clock.dart';
+import '../../../core/database/school_data.dart';
 import '../../timetable/data/local_timetable.dart';
 import '../../timetable/domain/timetable.dart';
+import '../../timetable/presentation/timetable_date.dart';
+import '../data/local_grades.dart';
+import '../domain/grades.dart';
 
 /// The grades section keeps its own semester scope so switching academic
 /// sections never changes the plan or exam views.
@@ -80,19 +82,30 @@ final gradeSemestersProvider = Provider.autoDispose<List<Semester>>((ref) {
   );
 });
 
-Semester? selectedGradeSemester(
-  List<Semester> semesters,
-  GradesSemesterSelection selection,
-) {
+final gradeRowsProvider = Provider.autoDispose<List<Grade>>((ref) {
+  final school = ref.watch(schoolGradesCacheProvider).value?.data;
+  final local = ref.watch(gradesProvider).value;
+  return [...?school?.grades, ...?local].where((grade) => !grade.demo).toList();
+});
+
+/// Null means all semesters. Only explicit choices live in the controller,
+/// so an automatic fallback can follow arriving grades without overriding taps.
+final selectedGradeSemesterProvider = Provider.autoDispose<Semester?>((ref) {
+  final selection = ref.watch(gradesSemesterSelectionProvider);
   if (selection.allSemesters) return null;
-  final today = campusNow();
-  return semesters
-          .where((semester) => semester.id == selection.semesterId)
-          .firstOrNull ??
-      semesters
-          .where(
-            (term) => isSchoolRecord(term.id) && term.weekFor(today) != null,
-          )
-          .firstOrNull ??
-      currentSemester(semesters, today);
-}
+  final semesters = ref.watch(gradeSemestersProvider);
+  if (selection.semesterId != null) {
+    return semesters
+        .where((term) => term.id == selection.semesterId)
+        .firstOrNull;
+  }
+
+  final today = ref.watch(timetableDateProvider);
+  final active = semesters.where((term) => term.weekFor(today) != null);
+  final current =
+      active.where((term) => isSchoolRecord(term.id)).firstOrNull ??
+      active.firstOrNull;
+  if (current == null) return null;
+  final rows = ref.watch(gradeRowsProvider);
+  return rows.any((grade) => grade.semesterId == current.id) ? current : null;
+});

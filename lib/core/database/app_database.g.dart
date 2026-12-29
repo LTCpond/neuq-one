@@ -1614,8 +1614,18 @@ class $ExamRowsTable extends ExamRows with TableInfo<$ExamRowsTable, ExamRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _seatMeta = const VerificationMeta('seat');
   @override
-  List<GeneratedColumn> get $columns => [id, name, at, endsAt, room];
+  late final GeneratedColumn<String> seat = GeneratedColumn<String>(
+    'seat',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, name, at, endsAt, room, seat];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -1662,6 +1672,12 @@ class $ExamRowsTable extends ExamRows with TableInfo<$ExamRowsTable, ExamRow> {
     } else if (isInserting) {
       context.missing(_roomMeta);
     }
+    if (data.containsKey('seat')) {
+      context.handle(
+        _seatMeta,
+        seat.isAcceptableOrUnknown(data['seat']!, _seatMeta),
+      );
+    }
     return context;
   }
 
@@ -1691,6 +1707,10 @@ class $ExamRowsTable extends ExamRows with TableInfo<$ExamRowsTable, ExamRow> {
         DriftSqlType.string,
         data['${effectivePrefix}room'],
       )!,
+      seat: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}seat'],
+      )!,
     );
   }
 
@@ -1706,12 +1726,14 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
   final DateTime at;
   final DateTime endsAt;
   final String room;
+  final String seat;
   const ExamRow({
     required this.id,
     required this.name,
     required this.at,
     required this.endsAt,
     required this.room,
+    required this.seat,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1721,6 +1743,7 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
     map['at'] = Variable<DateTime>(at);
     map['ends_at'] = Variable<DateTime>(endsAt);
     map['room'] = Variable<String>(room);
+    map['seat'] = Variable<String>(seat);
     return map;
   }
 
@@ -1731,6 +1754,7 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
       at: Value(at),
       endsAt: Value(endsAt),
       room: Value(room),
+      seat: Value(seat),
     );
   }
 
@@ -1745,6 +1769,7 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
       at: serializer.fromJson<DateTime>(json['at']),
       endsAt: serializer.fromJson<DateTime>(json['endsAt']),
       room: serializer.fromJson<String>(json['room']),
+      seat: serializer.fromJson<String>(json['seat']),
     );
   }
   @override
@@ -1756,6 +1781,7 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
       'at': serializer.toJson<DateTime>(at),
       'endsAt': serializer.toJson<DateTime>(endsAt),
       'room': serializer.toJson<String>(room),
+      'seat': serializer.toJson<String>(seat),
     };
   }
 
@@ -1765,12 +1791,14 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
     DateTime? at,
     DateTime? endsAt,
     String? room,
+    String? seat,
   }) => ExamRow(
     id: id ?? this.id,
     name: name ?? this.name,
     at: at ?? this.at,
     endsAt: endsAt ?? this.endsAt,
     room: room ?? this.room,
+    seat: seat ?? this.seat,
   );
   ExamRow copyWithCompanion(ExamRowsCompanion data) {
     return ExamRow(
@@ -1779,6 +1807,7 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
       at: data.at.present ? data.at.value : this.at,
       endsAt: data.endsAt.present ? data.endsAt.value : this.endsAt,
       room: data.room.present ? data.room.value : this.room,
+      seat: data.seat.present ? data.seat.value : this.seat,
     );
   }
 
@@ -1789,13 +1818,14 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
           ..write('name: $name, ')
           ..write('at: $at, ')
           ..write('endsAt: $endsAt, ')
-          ..write('room: $room')
+          ..write('room: $room, ')
+          ..write('seat: $seat')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, name, at, endsAt, room);
+  int get hashCode => Object.hash(id, name, at, endsAt, room, seat);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1804,7 +1834,8 @@ class ExamRow extends DataClass implements Insertable<ExamRow> {
           other.name == this.name &&
           other.at == this.at &&
           other.endsAt == this.endsAt &&
-          other.room == this.room);
+          other.room == this.room &&
+          other.seat == this.seat);
 }
 
 class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
@@ -1813,6 +1844,7 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
   final Value<DateTime> at;
   final Value<DateTime> endsAt;
   final Value<String> room;
+  final Value<String> seat;
   final Value<int> rowid;
   const ExamRowsCompanion({
     this.id = const Value.absent(),
@@ -1820,6 +1852,7 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
     this.at = const Value.absent(),
     this.endsAt = const Value.absent(),
     this.room = const Value.absent(),
+    this.seat = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ExamRowsCompanion.insert({
@@ -1828,6 +1861,7 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
     required DateTime at,
     required DateTime endsAt,
     required String room,
+    this.seat = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        name = Value(name),
@@ -1840,6 +1874,7 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
     Expression<DateTime>? at,
     Expression<DateTime>? endsAt,
     Expression<String>? room,
+    Expression<String>? seat,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1848,6 +1883,7 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
       if (at != null) 'at': at,
       if (endsAt != null) 'ends_at': endsAt,
       if (room != null) 'room': room,
+      if (seat != null) 'seat': seat,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1858,6 +1894,7 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
     Value<DateTime>? at,
     Value<DateTime>? endsAt,
     Value<String>? room,
+    Value<String>? seat,
     Value<int>? rowid,
   }) {
     return ExamRowsCompanion(
@@ -1866,6 +1903,7 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
       at: at ?? this.at,
       endsAt: endsAt ?? this.endsAt,
       room: room ?? this.room,
+      seat: seat ?? this.seat,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1888,6 +1926,9 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
     if (room.present) {
       map['room'] = Variable<String>(room.value);
     }
+    if (seat.present) {
+      map['seat'] = Variable<String>(seat.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1902,6 +1943,7 @@ class ExamRowsCompanion extends UpdateCompanion<ExamRow> {
           ..write('at: $at, ')
           ..write('endsAt: $endsAt, ')
           ..write('room: $room, ')
+          ..write('seat: $seat, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3215,6 +3257,7 @@ typedef $$ExamRowsTableCreateCompanionBuilder = ExamRowsCompanion Function({
   required DateTime at,
   required DateTime endsAt,
   required String room,
+  Value<String> seat,
   Value<int> rowid,
 });
 typedef $$ExamRowsTableUpdateCompanionBuilder = ExamRowsCompanion Function({
@@ -3223,6 +3266,7 @@ typedef $$ExamRowsTableUpdateCompanionBuilder = ExamRowsCompanion Function({
   Value<DateTime> at,
   Value<DateTime> endsAt,
   Value<String> room,
+  Value<String> seat,
   Value<int> rowid,
 });
 
@@ -3257,6 +3301,11 @@ class $$ExamRowsTableFilterComposer
 
   ColumnFilters<String> get room => $composableBuilder(
     column: $table.room,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get seat => $composableBuilder(
+    column: $table.seat,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3294,6 +3343,11 @@ class $$ExamRowsTableOrderingComposer
     column: $table.room,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get seat => $composableBuilder(
+    column: $table.seat,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ExamRowsTableAnnotationComposer
@@ -3319,6 +3373,9 @@ class $$ExamRowsTableAnnotationComposer
 
   GeneratedColumn<String> get room =>
       $composableBuilder(column: $table.room, builder: (column) => column);
+
+  GeneratedColumn<String> get seat =>
+      $composableBuilder(column: $table.seat, builder: (column) => column);
 }
 
 class $$ExamRowsTableTableManager
@@ -3354,6 +3411,7 @@ class $$ExamRowsTableTableManager
                 Value<DateTime> at = const Value.absent(),
                 Value<DateTime> endsAt = const Value.absent(),
                 Value<String> room = const Value.absent(),
+                Value<String> seat = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ExamRowsCompanion(
                 id: id,
@@ -3361,6 +3419,7 @@ class $$ExamRowsTableTableManager
                 at: at,
                 endsAt: endsAt,
                 room: room,
+                seat: seat,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3370,6 +3429,7 @@ class $$ExamRowsTableTableManager
                 required DateTime at,
                 required DateTime endsAt,
                 required String room,
+                Value<String> seat = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ExamRowsCompanion.insert(
                 id: id,
@@ -3377,6 +3437,7 @@ class $$ExamRowsTableTableManager
                 at: at,
                 endsAt: endsAt,
                 room: room,
+                seat: seat,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

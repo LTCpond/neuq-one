@@ -31,6 +31,7 @@ import 'package:neuq_one/core/theme/app_theme.dart';
 import 'package:neuq_one/core/time/campus_clock.dart';
 import 'package:neuq_one/core/time/neuq_periods.dart';
 import 'package:neuq_one/features/exams/data/local_exams.dart';
+import 'package:neuq_one/features/exams/data/neuq_exams.dart';
 import 'package:neuq_one/features/exams/domain/exam.dart';
 import 'package:neuq_one/features/exams/presentation/exams_section.dart';
 import 'package:neuq_one/features/grades/data/local_grades.dart';
@@ -64,6 +65,7 @@ import 'package:neuq_one/features/timetable/presentation/week_timetable.dart';
 
 import 'fixtures/classroom_week.dart';
 import 'fixtures/plan_completion.dart';
+import 'fixtures/school_exams.dart';
 
 void main() {
   final unusedVpn = _UnusedWebVpn();
@@ -837,7 +839,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PrivacyPolicyPage), findsOneWidget);
       expect(find.text('NEUQ One 隐私政策'), findsOneWidget);
-      expect(find.text('更新日期：2026年12月1日'), findsOneWidget);
+      expect(find.text('更新日期：2026年12月29日'), findsOneWidget);
       expect(find.textContaining('我们重视您的个人隐私与信息安全'), findsOneWidget);
       final policyScroll = find.descendant(
         of: find.byType(PrivacyPolicyPage),
@@ -1034,6 +1036,10 @@ void main() {
       expect(find.byType(ExamSection), findsNothing);
       expect(find.byTooltip('GPA 计算器'), findsNothing);
       expect(find.byTooltip('查看演示成绩'), findsNothing);
+      expect(find.text('全部学期'), findsOneWidget);
+      expect(find.text('暂无成绩'), findsOneWidget);
+      expect(find.byTooltip('新增学期'), findsNothing);
+      expect(find.text('先创建一个学期'), findsNothing);
       router.go('/');
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, '/timetable');
@@ -1044,7 +1050,7 @@ void main() {
   final freshTerm = Semester(
     id: 'school:new',
     name: '新生当前学期',
-    start: DateTime.utc(2025, 9),
+    start: sampleTerm.start,
     weeks: 20,
   );
   final pastTerm = Semester(
@@ -1053,28 +1059,40 @@ void main() {
     start: DateTime.utc(2024, 9),
     weeks: 20,
   );
+  const pastGrade = Grade(
+    id: 'school:record',
+    semesterId: 'school:old',
+    name: '历史样例课程',
+    score: 80,
+    credit: 2,
+    kind: GradeKind.required,
+  );
   for (final history in [false, true]) {
     _appTest(
       'empty current school term with history=$history',
       (tester) async {
         await _tab(tester, '学业');
-        expect(find.text('新生当前学期'), findsOneWidget);
-        expect(find.text('先创建一个学期'), findsNothing);
-        expect(find.text('此学期暂无成绩'), findsOneWidget);
+        expect(find.text('全部学期'), findsOneWidget);
+        expect(find.text('此学期暂无成绩'), findsNothing);
         expect(find.text('0.0000'), findsNothing);
         expect(find.text('学期 GPA'), findsNothing);
         if (history) {
-          await tester.tap(find.byTooltip('选择学期'));
-          await tester.pumpAndSettle();
-          expect(find.text('历史学期'), findsOneWidget);
-          await tester.tap(find.text('历史学期'));
-          await tester.pumpAndSettle();
           expect(find.text('历史样例课程'), findsOneWidget);
+          expect(find.text('3.2500'), findsOneWidget);
           await tester.tap(find.byTooltip('选择学期'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('全部学期'));
+          await tester.tap(
+            find.widgetWithText(CheckedPopupMenuItem<String>, '新生当前学期'),
+          );
           await tester.pumpAndSettle();
-          expect(find.text('3.2500'), findsOneWidget);
+          expect(find.text('新生当前学期'), findsOneWidget);
+          expect(find.text('此学期暂无成绩'), findsOneWidget);
+          expect(find.text('历史样例课程'), findsNothing);
+        } else {
+          expect(find.text('暂无成绩'), findsOneWidget);
+          expect(find.text('课程成绩'), findsNothing);
+          expect(find.text('学业概览'), findsNothing);
+          expect(find.textContaining('可同步教务成绩'), findsNothing);
         }
       },
       schoolTimetable: SchoolCache(
@@ -1084,19 +1102,55 @@ void main() {
       ),
       schoolGrades: SchoolGradeBook(
         [if (history) pastTerm],
-        [
-          if (history)
-            const Grade(
-              id: 'school:record',
-              semesterId: 'school:old',
-              name: '历史样例课程',
-              score: 80,
-              credit: 2,
-              kind: GradeKind.required,
-            ),
-        ],
+        [if (history) pastGrade],
         cumulativeGpa: history ? 3.25 : 0,
       ),
+    );
+  }
+
+  _appTest('grades from a past term alone do not make it the current term', (
+    tester,
+  ) async {
+    await _tab(tester, '学业');
+    expect(find.text('全部学期'), findsOneWidget);
+    expect(find.text('历史样例课程'), findsOneWidget);
+  }, schoolGrades: SchoolGradeBook([pastTerm], const [pastGrade]));
+
+  for (final selectAll in [false, true]) {
+    _appTest(
+      'new current grades with explicit all-semesters choice=$selectAll',
+      (tester) async {
+        await _tab(tester, '学业');
+        expect(find.text('全部学期'), findsOneWidget);
+        if (selectAll) {
+          await tester.tap(find.byTooltip('选择学期'));
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.widgetWithText(CheckedPopupMenuItem<String>, '全部学期'),
+          );
+          await tester.pumpAndSettle();
+        }
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(AcademicPage)),
+        );
+        await container
+            .read(gradesRepositoryProvider)
+            .save(
+              Grade(
+                id: 'local:grade',
+                semesterId: sampleTerm.id,
+                name: '本学期课程',
+                credit: 2,
+                score: 80,
+                kind: GradeKind.required,
+              ),
+            );
+        await tester.pumpAndSettle();
+        expect(find.text('本学期课程'), findsOneWidget);
+        expect(find.text('全部学期'), selectAll ? findsOneWidget : findsNothing);
+        expect(find.text('录入成绩'), selectAll ? findsNothing : findsOneWidget);
+      },
+      initialTimetable: Timetable([sampleTerm], []),
     );
   }
 
@@ -1142,7 +1196,7 @@ void main() {
         Semester(
           id: 'school:term',
           name: '教务学期',
-          start: DateTime.utc(2026, 9, 7),
+          start: sampleTerm.start,
           weeks: 18,
         ),
       ],
@@ -1178,7 +1232,7 @@ void main() {
         Semester(
           id: 'school:term',
           name: '测试学期',
-          start: DateTime.utc(2026, 9, 7),
+          start: sampleTerm.start,
           weeks: 18,
         ),
       ],
@@ -1305,7 +1359,7 @@ void main() {
         Semester(
           id: 'school:term',
           name: '教务学期',
-          start: DateTime.utc(2025, 9, 1),
+          start: sampleTerm.start,
           weeks: 18,
         ),
       ],
@@ -1444,7 +1498,6 @@ void main() {
       expect(find.byTooltip('添加考试'), findsOneWidget);
       expect(find.byTooltip('选择学期'), findsNothing);
       expect(find.byTooltip('刷新培养方案'), findsNothing);
-      expect(find.text('该板块不从教务处同步数据，考试安排由学生手动添加。'), findsOneWidget);
       expect(find.text('暂无考试安排'), findsOneWidget);
 
       await tester.tap(find.text('培养方案'));
@@ -1507,6 +1560,134 @@ void main() {
   );
 
   final today = calendarDate(campusNow());
+  final examSource = _WidgetExamSource();
+  _appTest(
+    'timetable syncs current exams and the exams page reuses fresh data',
+    (tester) async {
+      expect(examSource.requests, ['school:42']);
+      await _tab(tester, '学业');
+      expect(examSource.requests, ['school:42']);
+      await tester.tap(find.text('考试安排'));
+      await tester.pumpAndSettle();
+      expect(find.text('考试测试学期'), findsOneWidget);
+      expect(examSource.requests, ['school:42']);
+      expect(find.text('示例课程'), findsOneWidget);
+      expect(find.text('座位号 007'), findsOneWidget);
+      expect(find.byTooltip('考试选项'), findsNothing);
+      await tester.tap(find.text('示例课程'));
+      await tester.pumpAndSettle();
+      expect(find.text('带证件'), findsOneWidget);
+      expect(find.text('删除考试'), findsNothing);
+      expect(find.text('编辑考试'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      Future<void> choose(String label) async {
+        await tester.tap(find.byTooltip('选择学期'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(CheckedPopupMenuItem<String>, label),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await choose('全部学期');
+      await tester.tap(find.text('成绩'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('考试安排'));
+      await tester.pumpAndSettle();
+      expect(find.text('全部学期'), findsOneWidget);
+      await choose('考试测试学期');
+      expect(find.text('示例课程'), findsOneWidget);
+      expect(examSource.requests, ['school:42']);
+
+      examSource.fail = true;
+      await tester.tap(find.byTooltip('刷新教务考试'));
+      await tester.pumpAndSettle();
+      expect(examSource.requests, ['school:42', 'school:42']);
+      expect(find.textContaining('无法解析'), findsOneWidget);
+      expect(find.text('示例课程'), findsOneWidget);
+      await choose('全部学期');
+      expect(find.text('示例课程'), findsOneWidget);
+      expect(examSource.requests, hasLength(2));
+      examSource.fail = false;
+      await choose('历史考试学期');
+      expect(find.text('历史考试学期'), findsOneWidget);
+      expect(examSource.requests.last, 'school:41');
+      await choose('考试测试学期');
+      expect(examSource.requests, ['school:42', 'school:42', 'school:41']);
+    },
+    timetableClock: () => DateTime.utc(2026, 12, 29),
+    schoolDataSource: examSource,
+    schoolTimetable: SchoolCache(
+      Timetable([
+        Semester(
+          id: 'school:43',
+          name: '下个考试学期',
+          start: DateTime.utc(2027, 3),
+          weeks: 20,
+        ),
+        Semester(
+          id: 'school:42',
+          name: '考试测试学期',
+          start: DateTime.utc(2026, 9),
+          weeks: 20,
+        ),
+        Semester(
+          id: 'school:41',
+          name: '历史考试学期',
+          start: DateTime.utc(2026, 3),
+          weeks: 20,
+        ),
+      ], []),
+      DateTime.utc(2026),
+      fetchedSemesters: const {'school:42'},
+    ),
+    onRefresh: (_) {},
+  );
+  final dailySource = _WidgetExamSource()..fail = true;
+  var dailyDate = DateTime.utc(2026, 12, 28);
+  _appTest(
+    'daily exam sync is silent and waits for the visible timetable on a new day',
+    (tester) async {
+      expect(dailySource.requests, ['school:42']);
+      expect(find.textContaining('无法解析'), findsNothing);
+      expect(find.byType(WeekTimetable), findsOneWidget);
+      await _tab(tester, '服务');
+      await _tab(tester, '课表');
+      expect(dailySource.requests, hasLength(1));
+      await _tab(tester, '服务');
+      dailyDate = DateTime.utc(2026, 12, 29);
+      _resume(tester);
+      await tester.pumpAndSettle();
+      expect(dailySource.requests, hasLength(1));
+      dailySource.fail = false;
+      await _tab(tester, '课表');
+      expect(dailySource.requests, ['school:42', 'school:42']);
+      _resume(tester);
+      await tester.pumpAndSettle();
+      expect(dailySource.requests, hasLength(2));
+      dailyDate = DateTime.utc(2027, 2);
+      _resume(tester);
+      await tester.pumpAndSettle();
+      expect(dailySource.requests, hasLength(2));
+    },
+    timetableClock: () => dailyDate,
+    schoolDataSource: dailySource,
+    schoolTimetable: SchoolCache(
+      Timetable([
+        Semester(
+          id: 'school:42',
+          name: '考试测试学期',
+          start: DateTime.utc(2026, 9),
+          weeks: 20,
+        ),
+      ], []),
+      DateTime.utc(2026),
+      fetchedSemesters: const {'school:42'},
+    ),
+    onRefresh: (_) {},
+  );
   final currentTerm = Semester(
     id: 'local:term',
     name: '当前学期',
@@ -1549,15 +1730,20 @@ void main() {
         find.byKey(const ValueKey('exam-room')),
         '工学馆 101',
       );
+      final seat = find.byKey(const ValueKey('exam-seat'));
+      await tester.enterText(seat, 'A-07');
       await tester.tap(find.widgetWithText(FilledButton, '保存'));
       await tester.pumpAndSettle();
       expect(find.text('线性代数'), findsOneWidget);
       expect(find.text('09:00–11:00'), findsOneWidget);
       expect(find.text('工学馆 101'), findsOneWidget);
+      expect(find.text('座位号 A-07'), findsOneWidget);
       expect(find.text('暂无考试安排'), findsNothing);
 
       await tester.tap(find.text('线性代数'));
       await tester.pumpAndSettle();
+      expect(find.text('A-07'), findsOneWidget);
+      await tester.enterText(seat, '');
       expect(find.byKey(const ValueKey('exam-subject-name')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('exam-subject-dropdown')));
       await tester.pumpAndSettle();
@@ -1571,6 +1757,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, '保存'));
       await tester.pumpAndSettle();
       expect(find.text('高等数学 A'), findsOneWidget);
+      expect(find.text('座位号 A-07'), findsNothing);
 
       await tester.tap(find.text('成绩'));
       await tester.pumpAndSettle();
@@ -1728,7 +1915,6 @@ void main() {
       await tester.tap(find.text('考试安排'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('该板块不从教务处同步数据，考试安排由学生手动添加。'), findsOneWidget);
       expect(find.text('高等数学'), findsOneWidget);
       await tester.tap(find.byTooltip('添加考试'));
       await tester.pumpAndSettle();
@@ -1817,7 +2003,7 @@ void main() {
 
       await _tab(tester, '学业');
       expect(find.text('学业中心'), findsOneWidget);
-      expect(find.text(sampleTerm.name), findsOneWidget);
+      expect(find.text('全部学期'), findsOneWidget);
       final gradeSemester = find.descendant(
         of: find.byType(AppBar),
         matching: find.byTooltip('选择学期'),
@@ -2451,7 +2637,12 @@ void main() {
 
   _appTest('manual grade contributes to GPA', (tester) async {
     await _tab(tester, '学业');
-    await _createSemester(tester);
+    await tester.tap(find.byTooltip('选择学期'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<String>, sampleTerm.name),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('录入成绩'));
     await tester.pumpAndSettle();
 
@@ -2477,7 +2668,7 @@ void main() {
       ),
       findsOneWidget,
     );
-  });
+  }, initialTimetable: Timetable([sampleTerm], []));
 
   _appTest('the services menu opens mail and employment within its branch', (
     tester,
@@ -3564,6 +3755,12 @@ void _appTest(
               databaseProvider.overrideWith(
                 (ref) => throw StateError('游客模式不得读取账号数据库'),
               ),
+            if (schoolDataSource is SchoolExamSource)
+              databaseProvider.overrideWith((ref) {
+                final db = AppDatabase(NativeDatabase.memory());
+                ref.onDispose(db.close);
+                return db;
+              }),
             if (vpnProtocol != null) ...[
               webVpnProtocolProvider.overrideWithValue(vpnProtocol),
               campusAccessSettingsProvider.overrideWith(
@@ -3655,6 +3852,10 @@ void _appTest(
       await scenario(tester);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
+      // Drift releases its watched queries on the next event-loop turn.
+      if (schoolDataSource is SchoolExamSource) {
+        await tester.pump(Duration.zero);
+      }
       unawaited(timetable.changes.close());
       unawaited(grades.changes.close());
     }
@@ -3820,23 +4021,6 @@ void _resume(WidgetTester tester) {
   ]) {
     tester.binding.handleAppLifecycleStateChanged(state);
   }
-}
-
-Future<void> _createSemester(WidgetTester tester) async {
-  await tester.ensureVisible(find.widgetWithText(FilledButton, '新增学期'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilledButton, '新增学期'));
-  await tester.pumpAndSettle();
-  await tester.enterText(find.byType(TextFormField).first, '测试学期');
-  await tester.tap(find.widgetWithText(FilledButton, '保存'));
-  await tester.pumpAndSettle();
-  expect(find.text('测试学期'), findsOneWidget);
-  await tester.tap(find.byTooltip('选择学期'));
-  await tester.pumpAndSettle();
-  final term = find.widgetWithText(CheckedPopupMenuItem<String>, '测试学期');
-  expect(tester.widget<CheckedPopupMenuItem<String>>(term).checked, isTrue);
-  await tester.tap(term);
-  await tester.pumpAndSettle();
 }
 
 class _TestAuth implements SchoolAuthRepository {
@@ -4005,6 +4189,19 @@ class _TestTimetable implements TimetableRepository {
   Future<void> deleteCourse(String id) async {
     _courses.remove(id);
     changes.add(_data);
+  }
+}
+
+class _WidgetExamSource extends _WidgetSchoolSource
+    implements SchoolExamSource {
+  final requests = <String>[];
+  bool fail = false;
+
+  @override
+  Future<List<Exam>> fetchExams(String semesterId) async {
+    requests.add(semesterId);
+    if (fail) throw const FormatException();
+    return readExamTable(examGrid(examRowHtml), semesterId);
   }
 }
 

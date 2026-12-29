@@ -105,9 +105,7 @@ class _AcademicPageState extends ConsumerState<AcademicPage>
         );
       });
     }
-    final semesters = ref.watch(gradeSemestersProvider);
-    final semesterSelection = ref.watch(gradesSemesterSelectionProvider);
-    final term = selectedGradeSemester(semesters, semesterSelection);
+    final term = ref.watch(selectedGradeSemesterProvider);
     final showGradeEntry =
         _selection == AcademicSection.grades &&
         term != null &&

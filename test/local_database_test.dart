@@ -93,6 +93,7 @@ void main() {
       at: DateTime.utc(2026, 11, 27, 1),
       endsAt: DateTime.utc(2026, 11, 27, 3),
       room: '工学馆 101',
+      seat: '  007 ',
     );
 
     final initial = AppDatabase(NativeDatabase(file));
@@ -107,6 +108,7 @@ void main() {
     expect(restored.at, exam.at);
     expect(restored.endsAt, exam.endsAt);
     expect(restored.room, '工学馆 101');
+    expect(restored.seat, '007');
 
     await repository.delete('e');
     expect(await repository.watch().first, isEmpty);
@@ -167,6 +169,7 @@ void main() {
     addTearDown(db.close);
     final exam = (await LocalExamRepository(db).watch().first).single;
     expect(exam.name, '旧考试');
+    expect(exam.seat, isEmpty);
     expect(exam.endsAt.difference(exam.at), const Duration(hours: 1));
   });
 

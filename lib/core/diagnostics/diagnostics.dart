@@ -15,6 +15,7 @@ part 'diagnostic_store.dart';
 enum DiagnosticOperation {
   general,
   timetable,
+  exams,
   grades,
   planCompletion,
   signIn,
@@ -33,6 +34,9 @@ enum DiagnosticOperation {
 
 enum DiagnosticField {
   semester,
+  examDate,
+  examTime,
+  room,
   course,
   code,
   credit,
@@ -75,6 +79,7 @@ enum DiagnosticPage {
   verification,
   restricted,
   gradeGrid,
+  examGrid,
   planGrid,
   explicitEmpty,
   emptyTable,
@@ -140,6 +145,8 @@ enum DiagnosticEndpoint {
   calendar,
   schedule,
   grades,
+  examBatches,
+  examTable,
   planCompletion,
   campusCard,
   employment,
@@ -158,6 +165,7 @@ enum DiagnosticModule {
   campusMap,
   employment,
   timetable,
+  exams,
   grades,
   planCompletion,
   schoolAuth,

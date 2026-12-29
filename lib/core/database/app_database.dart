@@ -59,6 +59,7 @@ class ExamRows extends Table {
   DateTimeColumn get at => dateTime()();
   DateTimeColumn get endsAt => dateTime()();
   TextColumn get room => text()();
+  TextColumn get seat => text().withDefault(const Constant(''))();
   @override
   Set<Column> get primaryKey => {id};
 }
@@ -81,7 +82,7 @@ class AppDatabase extends _$AppDatabase {
     : super(executor ?? driftDatabase(name: name));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -131,6 +132,18 @@ class AppDatabase extends _$AppDatabase {
         } else {
           // A partially initialized database may not have the table yet.
           await migrator.createTable(courseRows);
+        }
+      }
+      if (from < 5) {
+        // Upgrades from early versions may already have created the latest table.
+        final columns = await customSelect('PRAGMA table_info(exam_rows)')
+            .get();
+        if (columns.isEmpty) {
+          await migrator.createTable(examRows);
+        } else if (!columns.any(
+          (column) => column.read<String>('name') == 'seat',
+        )) {
+          await migrator.addColumn(examRows, examRows.seat);
         }
       }
     },

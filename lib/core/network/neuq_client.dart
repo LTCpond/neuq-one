@@ -82,6 +82,12 @@ enum NeuqPage {
   calendar('/eams/dataQuery.action', ajax: true),
   schedule('/eams/courseTableForStd!courseTable.action', ajax: true),
   grades('/eams/teach/grade/course/person!historyCourseGrade.action'),
+  examBatches('/eams/stdExamTable.action', ajax: true, ajaxQuery: false),
+  examTable(
+    '/eams/stdExamTable!examTable.action',
+    ajax: true,
+    ajaxQuery: false,
+  ),
   planCompletion('/eams/myPlanCompl.action', ajax: true, ajaxQuery: false);
 
   const NeuqPage(this.path, {this.ajax = false, this.ajaxQuery = true});

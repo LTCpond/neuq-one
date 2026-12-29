@@ -18,11 +18,15 @@ import 'package:neuq_one/app/school_reconnect_button.dart';
 import 'package:neuq_one/core/auth/neuq_login_protocol.dart';
 import 'package:neuq_one/core/auth/school_auth.dart';
 import 'package:neuq_one/core/database/neuq_school_data_source.dart';
+import 'package:neuq_one/features/exams/data/school_exams.dart';
+import 'package:neuq_one/features/timetable/domain/timetable.dart'
+    show Semester;
 import 'package:neuq_one/core/network/neuq_client.dart'
     show NeuqClient, NeuqPage, SchoolSessionHealth, SchoolSessionStatus;
 import 'package:pointycastle/export.dart';
 
 import 'fixtures/plan_completion.dart';
+import 'fixtures/school_exams.dart';
 
 const _account = NeuqCredentials('00001234', 'synthetic-password');
 final _subject = schoolSubjectForStudentCode(_account.username)!;
@@ -136,6 +140,138 @@ void main() {
         events.map((e) => e.line).join(),
         isNot(contains(planFixtureStudent)),
       );
+    },
+  );
+
+  test(
+    'exam query waits between distinct batches, including empty ones',
+    () async {
+      await client.signIn(_account, onVerified: (_) async {});
+      final requests = <String>[];
+      final sinceDetail = Stopwatch();
+      final gaps = <Duration>[];
+      String? selected;
+      school.intercept = (request) async {
+        http.Response reply(String body) => http.Response(
+          body,
+          200,
+          headers: {'content-type': 'text/html; charset=UTF-8'},
+        );
+        expect(request.headers['cookie'], 'ACADEMIC=session-1');
+        expect(request.headers['x-requested-with'], 'XMLHttpRequest');
+        expect(request.url.origin, 'https://jwxt.neuq.edu.cn');
+        if (request.url.path == '/eams/stdExamTable.action') {
+          expect(request.method, 'POST');
+          expect(request.url.hasQuery, isFalse);
+          final batch = request.bodyFields['examBatch.id'];
+          expect(request.bodyFields, {
+            'semester.id': '42',
+            'examBatch.id': ?batch,
+          });
+          requests.add(batch == null ? 'semester' : 'select $batch');
+          if (batch != null) gaps.add(sinceDetail.elapsed);
+          selected = batch ?? '31';
+          return reply(examSelectionHtml(selected!));
+        }
+        expect(request.url.path, '/eams/stdExamTable!examTable.action');
+        expect(request.method, 'GET');
+        final batch = request.url.queryParameters['examBatch.id']!;
+        expect(batch, selected);
+        expect(
+          request.url.queryParameters.keys,
+          unorderedEquals(['examBatch.id', '_']),
+        );
+        expect(request.url.queryParameters['_'], matches(RegExp(r'^\d+$')));
+        requests.add(batch);
+        sinceDetail
+          ..reset()
+          ..start();
+        return reply(
+          examGrid(switch (batch) {
+            '31' => examRowHtml,
+            '32' => emptyBatchRow,
+            '33' => examRowHtml + examRowHtml.replaceAll('01-08', '01-06'),
+            _ => throw StateError('unexpected batch'),
+          }),
+        );
+      };
+      final exams = await NeuqSchoolDataSource(
+        client,
+        _subject,
+      ).fetchExams('school:42');
+      expect(requests, [
+        'semester',
+        '31',
+        'select 32',
+        '32',
+        'select 33',
+        '33',
+      ]);
+      // Allow for timer granularity on Windows.
+      expect(
+        gaps,
+        everyElement(greaterThanOrEqualTo(const Duration(milliseconds: 950))),
+      );
+      expect(exams.map((e) => e.campusDate.day), [6, 8]);
+      expect(exams.last.at, DateTime.utc(2027, 1, 8, 1));
+      expect(exams.last.campusTimeRange, '09:00–11:00');
+      expect(exams.last.room, '示例楼 101');
+      expect(exams.last.seat, '007');
+      expect(exams.last.school!.note, '带证件');
+      final parsed = diagnostics.entries.where(
+        (event) =>
+            event.operation == DiagnosticOperation.exams &&
+            event.stage == DiagnosticStage.parse,
+      );
+      expect(parsed.map((e) => e.code), [
+        DiagnosticCode.parsed,
+        DiagnosticCode.parsed,
+        DiagnosticCode.empty,
+        DiagnosticCode.parsed,
+      ]);
+      expect(parsed.map((e) => e.traceId).toSet(), hasLength(1));
+    },
+  );
+
+  test(
+    'an ignored exam batch switch retains the previous complete semester',
+    () async {
+      await client.signIn(_account, onVerified: (_) async {});
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final store = SchoolExamStore(db);
+      final source = NeuqSchoolDataSource(client, _subject);
+      final term = Semester(
+        id: 'school:42',
+        name: '示例学期',
+        start: DateTime.utc(2026, 9),
+        weeks: 20,
+      );
+      var firstSync = true;
+      final details = <String>[];
+      school.intercept = (request) async {
+        String body;
+        if (request.url.path == NeuqPage.examBatches.path) {
+          body = firstSync
+              ? examSelectionHtml(
+                  '31',
+                ).replaceAll(RegExp(r'<option value="3[23]">.*?</option>'), '')
+              : examSelectionHtml('31');
+        } else {
+          details.add(request.url.queryParameters['examBatch.id']!);
+          body = examGrid(firstSync ? examRowHtml : emptyBatchRow);
+        }
+        return http.Response(
+          body,
+          200,
+          headers: {'content-type': 'text/html; charset=UTF-8'},
+        );
+      };
+      await store.refresh(source, term);
+      firstSync = false;
+      await expectLater(store.refresh(source, term), throwsFormatException);
+      expect(details, ['31', '31']);
+      expect((await store.watch().first).single.exams.single.name, '示例课程');
     },
   );
 

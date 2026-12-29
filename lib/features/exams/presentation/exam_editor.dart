@@ -73,6 +73,7 @@ class _ExamEditorState extends ConsumerState<_ExamEditor> {
   static const _customSubject = '';
   late final TextEditingController _name;
   late final TextEditingController _room;
+  late final TextEditingController _seat;
   late DateTime _date;
   late int _startMinute;
   late int _endMinute;
@@ -89,6 +90,7 @@ class _ExamEditorState extends ConsumerState<_ExamEditor> {
     _subject = widget.subjects.contains(name) ? name : _customSubject;
     _name = TextEditingController(text: _custom ? name : '');
     _room = TextEditingController(text: exam?.room ?? '');
+    _seat = TextEditingController(text: exam?.seat ?? '');
     if (exam == null) {
       _date = calendarDate(campusNow());
       _startMinute = 9 * 60;
@@ -104,6 +106,7 @@ class _ExamEditorState extends ConsumerState<_ExamEditor> {
   void dispose() {
     _name.dispose();
     _room.dispose();
+    _seat.dispose();
     super.dispose();
   }
 
@@ -151,6 +154,7 @@ class _ExamEditorState extends ConsumerState<_ExamEditor> {
         at: time.start,
         endsAt: time.end,
         room: _room.text,
+        seat: _seat.text.trim(),
       ),
     );
   }
@@ -298,6 +302,12 @@ class _ExamEditorState extends ConsumerState<_ExamEditor> {
           controller: _room,
           maxLength: 80,
           decoration: _fieldDecoration(context, '考试地点（选填）'),
+        ),
+        TextFormField(
+          key: const ValueKey('exam-seat'),
+          controller: _seat,
+          maxLength: 24,
+          decoration: _fieldDecoration(context, '座位号（选填）'),
         ),
         if (conflicts.isNotEmpty)
           Semantics(

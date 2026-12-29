@@ -272,6 +272,7 @@ class _ScheduleTile extends StatelessWidget {
       else
         event.timeLabel,
       event.room,
+      if (exam != null && exam.seat.isNotEmpty) '座位号 ${exam.seat}',
       if (!compact) event.teacher,
       if (hasConflict) '⚠ 时间冲突',
       if (!compact) exam == null ? '查看课程详情' : '查看考试详情',
@@ -337,14 +338,16 @@ Future<void> _showExamDetails(
                 onPressed: () => Navigator.pop(context, 'date'),
                 child: const Text('查看当日日程'),
               ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, 'delete'),
-                child: const Text('删除考试'),
-              ),
-              FilledButton.tonal(
-                onPressed: () => Navigator.pop(context, 'edit'),
-                child: const Text('编辑考试'),
-              ),
+              if (exam.school == null) ...[
+                TextButton(
+                  onPressed: () => Navigator.pop(context, 'delete'),
+                  child: const Text('删除考试'),
+                ),
+                FilledButton.tonal(
+                  onPressed: () => Navigator.pop(context, 'edit'),
+                  child: const Text('编辑考试'),
+                ),
+              ],
             ],
           ),
         ),
@@ -392,6 +395,18 @@ class ScheduleExamDetails extends StatelessWidget {
         const SizedBox(height: 6),
         Text(exam.campusTimeRange),
         if (exam.room.isNotEmpty) Text(exam.room),
+        if (exam.seat.isNotEmpty) Text('座位号 ${exam.seat}'),
+        if (exam.school case final info?) ...[
+          Text(
+            [
+              '教务同步',
+              if (info.courseCode.isNotEmpty) info.courseCode,
+              if (info.category.isNotEmpty) info.category,
+              if (info.status.isNotEmpty) info.status,
+            ].join(' · '),
+          ),
+          if (info.note.isNotEmpty) Text(info.note),
+        ],
         const SizedBox(height: 6),
         actions,
       ],

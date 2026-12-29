@@ -12,6 +12,7 @@ import '../../../core/widgets/responsive.dart';
 import '../../../core/widgets/screen.dart';
 import '../../../core/widgets/school_sync_status.dart';
 import '../../exams/data/local_exams.dart';
+import '../../exams/data/school_exams.dart';
 import '../data/local_timetable.dart';
 import '../data/schedule_providers.dart';
 import '../data/timetable_appearance_preferences.dart';
@@ -156,6 +157,11 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       ),
     );
     final cache = ref.watch(schoolTimetableCacheProvider);
+    // The navigation shell keeps this page mounted under other tabs.
+    if (TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true)) {
+      ref.listen(timetableExamRefreshProvider(today), (_, _) {});
+    }
     final fetched = cache.value?.fetchedSemesters ?? const <String>{};
     final schoolTerm = semester == null
         ? null

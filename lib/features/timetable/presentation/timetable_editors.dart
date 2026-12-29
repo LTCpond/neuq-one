@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../../core/theme/liquid_glass.dart';
 import '../../../core/time/campus_clock.dart';
@@ -8,26 +7,20 @@ import '../domain/timetable.dart';
 
 Future<void> editSemester(
   BuildContext context,
-  TimetableRepository repository, [
-  Semester? semester,
-]) {
-  final today = campusNow();
-  var name = semester?.name ?? '';
-  var weeks = semester?.weeks ?? 18;
-  var start = semester?.start ?? calendarDate(today);
+  TimetableRepository repository,
+  Semester semester,
+) {
+  var name = semester.name;
+  var weeks = semester.weeks;
+  var start = semester.start;
   return showDialog<void>(
     context: context,
     barrierColor: glassModalBarrierColor(context),
     builder: (context) => StatefulBuilder(
       builder: (context, update) => RecordEditor(
-        title: semester == null ? '新增学期' : '编辑学期',
+        title: '编辑学期',
         onSave: () => repository.saveSemester(
-          Semester(
-            id: semester?.id ?? const Uuid().v4(),
-            name: name,
-            start: start,
-            weeks: weeks,
-          ),
+          Semester(id: semester.id, name: name, start: start, weeks: weeks),
         ),
         children: [
           TextFormField(

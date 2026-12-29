@@ -12,7 +12,7 @@ class PrivacyPolicyBlock {
   final PrivacyPolicyBlockStyle style;
 }
 
-const privacyPolicyUpdatedAt = '2026年12月1日';
+const privacyPolicyUpdatedAt = '2026年12月29日';
 const privacyPolicyEffectiveAt = '2026年12月1日';
 const privacyPolicyTitle = 'NEUQ One 隐私政策';
 
@@ -34,6 +34,7 @@ const privacyPolicyBlocks = <PrivacyPolicyBlock>[
   PrivacyPolicyBlock('学期及课程表信息；', PrivacyPolicyBlockStyle.bullet),
   PrivacyPolicyBlock('课程成绩、学分及绩点信息；', PrivacyPolicyBlockStyle.bullet),
   PrivacyPolicyBlock('培养方案及完成情况；', PrivacyPolicyBlockStyle.bullet),
+  PrivacyPolicyBlock('考试科目、时间、地点、座位号及相关考试说明；', PrivacyPolicyBlockStyle.bullet),
   PrivacyPolicyBlock('校园卡余额等相关信息。', PrivacyPolicyBlockStyle.bullet),
   PrivacyPolicyBlock('上述信息在您的设备上进行处理和存储，用于提供查询、离线查看及相关功能，不会上传至项目维护者的服务器。'),
   PrivacyPolicyBlock('3. 本地用户数据', PrivacyPolicyBlockStyle.subheading),
