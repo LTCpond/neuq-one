@@ -323,8 +323,9 @@ final Provider<NeuqClient> neuqClientProvider = Provider((ref) {
       if (ownsDeletion) boundary.deletingPassword(true);
       try {
         await store.forget(subject);
-        if (ref.mounted)
+        if (ref.mounted) {
           ref.container.invalidate(rememberedSchoolPasswordProvider);
+        }
       } finally {
         if (ref.mounted && ownsDeletion) boundary.deletingPassword(false);
       }
