@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/widgets/custom_color_picker.dart';
 import '../domain/course_colors.dart';
-import 'custom_color_picker.dart';
 import 'timetable_palette.dart';
 
 @immutable

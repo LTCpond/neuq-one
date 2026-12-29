@@ -451,7 +451,7 @@ class _ClassroomsPageState extends ConsumerState<ClassroomsPage> {
           matchedRooms: result?.rooms,
         )
       else ...[
-        _RoomLegend(showHistory: schedule.historicalPeriods.isNotEmpty),
+        const _RoomLegend(),
         const SizedBox(height: 14),
         for (final start in schedule.groupStarts)
           _periodGroup(
@@ -660,9 +660,7 @@ const _roomStatuses = {
 }
 
 class _RoomLegend extends StatelessWidget {
-  const _RoomLegend({required this.showHistory});
-
-  final bool showHistory;
+  const _RoomLegend();
 
   @override
   Widget build(BuildContext context) {
@@ -696,22 +694,6 @@ class _RoomLegend extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-        if (showHistory)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.history_rounded,
-                size: 12,
-                color: colors.onSurfaceVariant,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                '历史记录 · 仅供参考',
-                style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
-              ),
-            ],
           ),
       ],
     );
@@ -888,26 +870,14 @@ class _RoomTag extends StatelessWidget {
           constraints: const BoxConstraints(minWidth: 48, minHeight: 26),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (historical) ...[
-                  Icon(Icons.history_rounded, size: 12, color: foreground),
-                  const SizedBox(width: 4),
-                ],
-                Flexible(
-                  child: Text(
-                    room.name,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: foreground,
-                    ),
-                  ),
-                ),
-              ],
+            child: Text(
+              room.name,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: foreground,
+              ),
             ),
           ),
         ),

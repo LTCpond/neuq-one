@@ -11,13 +11,26 @@ import 'package:material_ui/material_ui.dart';
 import 'app_motion.dart';
 import 'app_theme.dart';
 
-final _themes = <(Brightness, bool), ThemeData>{};
+final _themes = <(Brightness, bool, GlassBackgroundColors), ThemeData>{};
 
-ThemeData liquidGlassTheme(Brightness brightness, {bool opaque = false}) =>
-    _themes.putIfAbsent((
-      brightness,
-      opaque,
-    ), () => _buildGlassTheme(brightness, opaque));
+ThemeData liquidGlassTheme(
+  Brightness brightness, {
+  bool opaque = false,
+  GlassBackgroundColors customColors = GlassBackgroundColors.defaults,
+}) {
+  final effectiveColors = opaque
+      ? GlassBackgroundColors.defaults
+      : customColors;
+  final key = (brightness, opaque, effectiveColors);
+  final cached = _themes[key];
+  if (cached != null) return cached;
+  if (_themes.length >= 16) {
+    _themes.remove(_themes.keys.first);
+  }
+  final built = _buildGlassTheme(brightness, opaque, effectiveColors);
+  _themes[key] = built;
+  return built;
+}
 
 /// Loads and caches the GPU optical refraction shader (`shaders/liquid_glass.frag`)
 /// on Impeller backends, falling back gracefully on Skia or headless tests.
@@ -240,11 +253,18 @@ class _LiquidGlassPageTransitionsBuilder extends PageTransitionsBuilder {
 
 enum _GlassButtonVariant { primary, secondary, ghost }
 
-ThemeData _buildGlassTheme(Brightness brightness, bool opaque) {
+ThemeData _buildGlassTheme(
+  Brightness brightness,
+  bool opaque,
+  GlassBackgroundColors customColors,
+) {
   final base = appTheme(brightness);
   final dark = brightness == Brightness.dark;
-  final ambient = dark ? GlassPalette.dark : GlassPalette.light;
-  final glass = opaque ? ambient.asOpaque() : ambient;
+  final glass = GlassPalette.resolve(
+    brightness,
+    customColors: customColors,
+    opaque: opaque,
+  );
 
   final primary = dark ? const Color(0xFF8AB4FF) : const Color(0xFF1F5AE5);
   final onPrimary = dark ? const Color(0xFF071B42) : Colors.white;
@@ -708,6 +728,209 @@ class _GlassEdge extends RoundedRectangleBorder {
   }
 }
 
+/// Optional per-slot user color overrides for the 6 Liquid Glass fluid pools:
+/// 0: top-left (blue), 1: top-right (mint), 2: center (violet),
+/// 3: bottom-left (peach), 4: bottom-right (rose), 5: bottom (lake).
+@immutable
+class GlassBackgroundColors {
+  const GlassBackgroundColors({
+    this.blue,
+    this.mint,
+    this.violet,
+    this.peach,
+    this.rose,
+    this.lake,
+  });
+
+  static const defaults = GlassBackgroundColors();
+  static const slotCount = 6;
+  static const slotLabels = <String>['左上', '右上', '中央', '左下', '右下', '底部'];
+
+  final Color? blue;
+  final Color? mint;
+  final Color? violet;
+  final Color? peach;
+  final Color? rose;
+  final Color? lake;
+
+  bool get isDefault =>
+      blue == null &&
+      mint == null &&
+      violet == null &&
+      peach == null &&
+      rose == null &&
+      lake == null;
+
+  Color? at(int index) => switch (index) {
+    0 => blue,
+    1 => mint,
+    2 => violet,
+    3 => peach,
+    4 => rose,
+    5 => lake,
+    _ => throw RangeError.index(index, this, 'index', null, slotCount),
+  };
+
+  GlassBackgroundColors withSlot(int index, Color? color) {
+    final normalized = color?.withValues(alpha: 1.0);
+    return switch (index) {
+      0 => GlassBackgroundColors(
+        blue: normalized,
+        mint: mint,
+        violet: violet,
+        peach: peach,
+        rose: rose,
+        lake: lake,
+      ),
+      1 => GlassBackgroundColors(
+        blue: blue,
+        mint: normalized,
+        violet: violet,
+        peach: peach,
+        rose: rose,
+        lake: lake,
+      ),
+      2 => GlassBackgroundColors(
+        blue: blue,
+        mint: mint,
+        violet: normalized,
+        peach: peach,
+        rose: rose,
+        lake: lake,
+      ),
+      3 => GlassBackgroundColors(
+        blue: blue,
+        mint: mint,
+        violet: violet,
+        peach: normalized,
+        rose: rose,
+        lake: lake,
+      ),
+      4 => GlassBackgroundColors(
+        blue: blue,
+        mint: mint,
+        violet: violet,
+        peach: peach,
+        rose: normalized,
+        lake: lake,
+      ),
+      5 => GlassBackgroundColors(
+        blue: blue,
+        mint: mint,
+        violet: violet,
+        peach: peach,
+        rose: rose,
+        lake: normalized,
+      ),
+      _ => throw RangeError.index(index, this, 'index', null, slotCount),
+    };
+  }
+
+  String encode() {
+    if (isDefault) return '';
+    return [
+      for (var i = 0; i < slotCount; i++)
+        switch (at(i)) {
+          final color? =>
+            (color.toARGB32() & 0xFFFFFF)
+                .toRadixString(16)
+                .padLeft(6, '0')
+                .toUpperCase(),
+          null => '-',
+        },
+    ].join(',');
+  }
+
+  static GlassBackgroundColors decode(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return defaults;
+    final parts = raw.split(',');
+    Color? parseSlot(int index) {
+      if (index >= parts.length) return null;
+      final token = parts[index].trim().replaceAll('#', '');
+      if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(token)) return null;
+      return Color(0xFF000000 | int.parse(token, radix: 16));
+    }
+
+    return GlassBackgroundColors(
+      blue: parseSlot(0),
+      mint: parseSlot(1),
+      violet: parseSlot(2),
+      peach: parseSlot(3),
+      rose: parseSlot(4),
+      lake: parseSlot(5),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GlassBackgroundColors &&
+          other.blue == blue &&
+          other.mint == mint &&
+          other.violet == violet &&
+          other.peach == peach &&
+          other.rose == rose &&
+          other.lake == lake;
+
+  @override
+  int get hashCode => Object.hash(blue, mint, violet, peach, rose, lake);
+}
+
+/// Adapts a user-selected color to the Liquid Glass fluid mesh for [brightness],
+/// keeping hue recognizable while enforcing comfortable WCAG contrast (>= 4.5:1)
+/// against Liquid Glass foreground text in both light and dark modes.
+Color adaptGlassFluidColor(Color raw, Brightness brightness) {
+  final opaque = raw.withValues(alpha: 1.0);
+  final hsl = HSLColor.fromColor(opaque);
+  if (brightness == Brightness.light) {
+    final saturation = hsl.saturation.clamp(0.0, 0.88);
+    final lightness = hsl.lightness < 0.72
+        ? 0.72 + (hsl.lightness / 0.72) * 0.08
+        : hsl.lightness.clamp(0.72, 0.92);
+    var adapted = HSLColor.fromAHSL(1.0, hsl.hue, saturation, lightness);
+    // Relative luminance >= 0.30 guarantees contrast >= 5.7:1 vs light ink (#0F1B33).
+    const minLuminance = 0.30;
+    if (adapted.toColor().computeLuminance() < minLuminance) {
+      var low = adapted.lightness;
+      var high = 0.96;
+      for (var i = 0; i < 12; i++) {
+        final mid = (low + high) * 0.5;
+        if (adapted.withLightness(mid).toColor().computeLuminance() <
+            minLuminance) {
+          low = mid;
+        } else {
+          high = mid;
+        }
+      }
+      adapted = adapted.withLightness(high);
+    }
+    return adapted.toColor();
+  }
+
+  final saturation = hsl.saturation < 0.08
+      ? hsl.saturation
+      : hsl.saturation.clamp(0.35, 0.82);
+  final lightness = 0.20 + hsl.lightness * 0.14;
+  var adapted = HSLColor.fromAHSL(1.0, hsl.hue, saturation, lightness);
+  // Relative luminance <= 0.11 guarantees contrast >= 5.9:1 vs dark ink (#EEF4FF).
+  const maxLuminance = 0.11;
+  if (adapted.toColor().computeLuminance() > maxLuminance) {
+    var low = 0.08;
+    var high = adapted.lightness;
+    for (var i = 0; i < 12; i++) {
+      final mid = (low + high) * 0.5;
+      if (adapted.withLightness(mid).toColor().computeLuminance() >
+          maxLuminance) {
+        high = mid;
+      } else {
+        low = mid;
+      }
+    }
+    adapted = adapted.withLightness(low);
+  }
+  return adapted.toColor();
+}
+
 class GlassPalette extends ThemeExtension<GlassPalette> {
   const GlassPalette(
     this.base,
@@ -767,6 +990,44 @@ class GlassPalette extends ThemeExtension<GlassPalette> {
     shadow: Color(0x66020612),
     isDark: true,
   );
+
+  static GlassPalette resolve(
+    Brightness brightness, {
+    GlassBackgroundColors customColors = GlassBackgroundColors.defaults,
+    bool opaque = false,
+  }) {
+    final defaults = brightness == Brightness.dark ? dark : light;
+    if (opaque) return defaults.asOpaque();
+    if (customColors.isDefault) return defaults;
+    Color pick(Color? custom, Color fallback) =>
+        custom == null ? fallback : adaptGlassFluidColor(custom, brightness);
+    return defaults.copyWith(
+      blue: pick(customColors.blue, defaults.blue),
+      mint: pick(customColors.mint, defaults.mint),
+      violet: pick(customColors.violet, defaults.violet),
+      peach: pick(customColors.peach, defaults.peach),
+      rose: pick(customColors.rose, defaults.rose),
+      lake: pick(customColors.lake, defaults.lake),
+    );
+  }
+
+  List<Color> get fluidColors => [blue, mint, violet, peach, rose, lake];
+
+  Color fluidColorAt(int index) => switch (index) {
+    0 => blue,
+    1 => mint,
+    2 => violet,
+    3 => peach,
+    4 => rose,
+    5 => lake,
+    _ => throw RangeError.index(
+      index,
+      this,
+      'index',
+      null,
+      GlassBackgroundColors.slotCount,
+    ),
+  };
 
   GlassPalette asOpaque() => GlassPalette(
     base,
@@ -912,6 +1173,39 @@ class GlassPalette extends ThemeExtension<GlassPalette> {
       opaque: t < .5 ? opaque : other.opaque,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GlassPalette &&
+          other.base == base &&
+          other.blue == blue &&
+          other.violet == violet &&
+          other.mint == mint &&
+          other.peach == peach &&
+          other.rose == rose &&
+          other.lake == lake &&
+          other.face == face &&
+          other.rim == rim &&
+          other.shadow == shadow &&
+          other.isDark == isDark &&
+          other.opaque == opaque;
+
+  @override
+  int get hashCode => Object.hash(
+    base,
+    blue,
+    violet,
+    mint,
+    peach,
+    rose,
+    lake,
+    face,
+    rim,
+    shadow,
+    isDark,
+    opaque,
+  );
 }
 
 /// Reusable crystal-clear Liquid Glass container aligned with Lens optics:

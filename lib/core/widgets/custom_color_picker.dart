@@ -3,12 +3,13 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/theme/liquid_glass.dart';
+import '../theme/liquid_glass.dart';
 
-/// Opens the custom color picker used by both local and school course colors.
+/// Opens the custom HSV + HEX color picker dialog.
 Future<Color?> showCustomColorPicker(
   BuildContext context, {
   required Color initial,
+  String title = '选择颜色',
 }) => showDialog<Color>(
   context: context,
   barrierColor: glassModalBarrierColor(context),
@@ -17,7 +18,7 @@ Future<Color?> showCustomColorPicker(
     final glass = Theme.of(context).extension<GlassPalette>();
     final content = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 400),
-      child: _ColorPickerDialog(initial: initial),
+      child: _ColorPickerDialog(initial: initial, title: title),
     );
     if (glass != null) {
       return Dialog(
@@ -43,9 +44,10 @@ Future<Color?> showCustomColorPicker(
 );
 
 class _ColorPickerDialog extends StatefulWidget {
-  const _ColorPickerDialog({required this.initial});
+  const _ColorPickerDialog({required this.initial, required this.title});
 
   final Color initial;
+  final String title;
 
   @override
   State<_ColorPickerDialog> createState() => _ColorPickerDialogState();
@@ -119,7 +121,7 @@ class _ColorPickerDialogState extends State<_ColorPickerDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '选择颜色',
+            widget.title,
             textAlign: TextAlign.center,
             style: theme.textTheme.titleMedium?.copyWith(
               fontSize: 17,

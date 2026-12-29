@@ -3055,6 +3055,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(room).style?.color, freshColor);
       expect(find.textContaining('数据已过期，仅供参考'), findsWidgets);
+      expect(find.byIcon(Icons.history_rounded), findsNothing);
+      expect(find.text('历史记录 · 仅供参考'), findsNothing);
       expect(
         find.byWidgetPredicate(
           (widget) =>

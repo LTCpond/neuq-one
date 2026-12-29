@@ -598,6 +598,193 @@ void main() {
     );
   });
 
+  test('液态玻璃六色自定义支持持久化、编解码容错和恢复默认', () async {
+    expect(GlassBackgroundColors.decode(null), GlassBackgroundColors.defaults);
+    expect(GlassBackgroundColors.decode(''), GlassBackgroundColors.defaults);
+    expect(
+      GlassBackgroundColors.decode('invalid,12345,#ZZZZZZ'),
+      GlassBackgroundColors.defaults,
+    );
+
+    final preferences = _ExistingPreferences();
+    final overrides = [preferencesProvider.overrideWithValue(preferences)];
+    final first = ProviderContainer.test(overrides: overrides);
+    final controller = first.read(themePreferencesProvider.notifier);
+    await controller.selectPreset(liquidGlassPreset.id);
+    await controller.setGlassColor(0, const Color(0xFFFF4081));
+    await controller.setGlassColor(5, const Color(0xFF00BCD4));
+    await controller.setMode(ThemeMode.light);
+
+    final reopened = ProviderContainer.test(overrides: overrides);
+    final restored = await reopened.read(themePreferencesProvider.future);
+    expect(restored.preset, liquidGlassPreset);
+    expect(restored.mode, ThemeMode.light);
+    expect(restored.glassColors.at(0), const Color(0xFFFF4081));
+    expect(restored.glassColors.at(1), isNull);
+    expect(restored.glassColors.at(5), const Color(0xFF00BCD4));
+
+    await reopened.read(themePreferencesProvider.notifier).resetGlassColors();
+    final afterReset = await ProviderContainer.test(overrides: overrides)
+        .read(themePreferencesProvider.future);
+    expect(afterReset.glassColors, GlassBackgroundColors.defaults);
+  });
+
+  test('液态玻璃自定义任意极端颜色在深浅模式下均满足可读性对比度', () {
+    const samples = [
+      Color(0xFF000000),
+      Color(0xFFFFFFFF),
+      Color(0xFFFF0000),
+      Color(0xFF00FF00),
+      Color(0xFF0000FF),
+      Color(0xFFFFFF00),
+      Color(0xFFFF00FF),
+      Color(0xFF00FFFF),
+      Color(0xFF808080),
+      Color(0xFF123456),
+    ];
+
+    double contrastOf(Color a, Color b) {
+      final la = a.computeLuminance();
+      final lb = b.computeLuminance();
+      return la >= lb ? (la + .05) / (lb + .05) : (lb + .05) / (la + .05);
+    }
+
+    for (final sample in samples) {
+      final custom = GlassBackgroundColors(
+        blue: sample,
+        mint: sample,
+        violet: sample,
+        peach: sample,
+        rose: sample,
+        lake: sample,
+      );
+      final lightTheme = liquidGlassTheme(
+        Brightness.light,
+        customColors: custom,
+      );
+      final darkTheme = liquidGlassTheme(Brightness.dark, customColors: custom);
+      final lightPalette = lightTheme.extension<GlassPalette>()!;
+      final darkPalette = darkTheme.extension<GlassPalette>()!;
+
+      for (var i = 0; i < GlassBackgroundColors.slotCount; i++) {
+        expect(
+          contrastOf(
+            lightPalette.fluidColorAt(i),
+            lightTheme.colorScheme.onSurface,
+          ),
+          greaterThanOrEqualTo(4.5),
+          reason: 'Light mode contrast for $sample slot $i',
+        );
+        expect(
+          contrastOf(
+            darkPalette.fluidColorAt(i),
+            darkTheme.colorScheme.onSurface,
+          ),
+          greaterThanOrEqualTo(4.5),
+          reason: 'Dark mode contrast for $sample slot $i',
+        );
+        expect(
+          lightPalette.fluidColorAt(i).computeLuminance(),
+          greaterThan(darkPalette.fluidColorAt(i).computeLuminance()),
+        );
+      }
+
+      final opaqueLight = liquidGlassTheme(
+        Brightness.light,
+        opaque: true,
+        customColors: custom,
+      ).extension<GlassPalette>()!;
+      expect(opaqueLight.blue, opaqueLight.base);
+    }
+  });
+
+  testWidgets('主题设置页可自由编辑液态玻璃六色并恢复默认', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final prefs = _ExistingPreferences();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [preferencesProvider.overrideWithValue(prefs)],
+        child: Consumer(
+          builder: (context, ref, _) {
+            final value =
+                ref.watch(themePreferencesProvider).value ??
+                const ThemePreferences();
+            return MaterialApp(
+              theme: value.buildTheme(Brightness.light),
+              darkTheme: value.buildTheme(Brightness.dark),
+              themeMode: value.mode,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  disableAnimations: true,
+                  textScaler: const TextScaler.linear(1.2),
+                ),
+                child: Builder(
+                  builder: (context) => glassEnvironment(context, child),
+                ),
+              ),
+              home: const ThemeSettingsPage(),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 默认主题下不展示液态玻璃背景配色区
+    expect(find.byKey(const ValueKey('glass-color-slot-0')), findsNothing);
+
+    // 切换到液态玻璃并切到浅色模式
+    await tester.tap(find.byKey(const ValueKey('theme-preset-liquid-glass')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('theme-mode-light')));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('glass-color-slot-5')),
+      200,
+    );
+    for (var i = 0; i < GlassBackgroundColors.slotCount; i++) {
+      expect(find.byKey(ValueKey('glass-color-slot-$i')), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('glass-colors-reset')), findsNothing);
+
+    // 点击左上色块，输入极端纯黑 000000 并保存
+    await tester.tap(find.byKey(const ValueKey('glass-color-slot-0')));
+    await tester.pumpAndSettle();
+    expect(find.text('左上背景颜色'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '000000');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final lightTheme = Theme.of(tester.element(find.byType(ThemeSettingsPage)));
+    final lightPalette = lightTheme.extension<GlassPalette>()!;
+    expect(lightPalette.blue, isNot(GlassPalette.light.blue));
+    expect(
+      (lightPalette.blue.computeLuminance() + .05) /
+          (lightTheme.colorScheme.onSurface.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+    expect(find.byKey(const ValueKey('glass-colors-reset')), findsOneWidget);
+
+    // 点击恢复默认后还原默认配色
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('glass-colors-reset')),
+      -200,
+    );
+    await tester.tap(find.byKey(const ValueKey('glass-colors-reset')));
+    await tester.pumpAndSettle();
+    final resetPalette = Theme.of(
+      tester.element(find.byType(ThemeSettingsPage)),
+    ).extension<GlassPalette>()!;
+    expect(resetPalette.blue, GlassPalette.light.blue);
+    expect(find.byKey(const ValueKey('glass-colors-reset')), findsNothing);
+  });
+
   test('考试显示和冲突提醒默认开启，可独立保存到设备', () async {
     final preferences = _ExistingPreferences();
     final overrides = [preferencesProvider.overrideWithValue(preferences)];
