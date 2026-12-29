@@ -1602,7 +1602,14 @@ void main() {
       expect(examSource.requests, ['school:42']);
 
       examSource.fail = true;
+      final pendingRefresh = Completer<void>();
+      examSource.waitFor = pendingRefresh.future;
       await tester.tap(find.byTooltip('刷新教务考试'));
+      await tester.pump();
+      expect(find.textContaining('正在教务考试同步'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.text('示例课程'), findsOneWidget);
+      pendingRefresh.complete();
       await tester.pumpAndSettle();
       expect(examSource.requests, ['school:42', 'school:42']);
       expect(find.textContaining('无法解析'), findsOneWidget);
@@ -4196,10 +4203,12 @@ class _WidgetExamSource extends _WidgetSchoolSource
     implements SchoolExamSource {
   final requests = <String>[];
   bool fail = false;
+  Future<void>? waitFor;
 
   @override
   Future<List<Exam>> fetchExams(String semesterId) async {
     requests.add(semesterId);
+    if (waitFor != null) await waitFor;
     if (fail) throw const FormatException();
     return readExamTable(examGrid(examRowHtml), semesterId);
   }

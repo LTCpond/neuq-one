@@ -194,9 +194,6 @@ class _ExamSectionState extends ConsumerState<ExamSection> {
                 cacheError: snapshots.hasError,
                 reconnect: const SchoolReconnectButton(),
               ),
-            if (term != null && refresh.isLoading ||
-                term == null && calendar.isLoading)
-              const LinearProgressIndicator(),
             const SizedBox(height: 14),
           ],
           DataPanel(
